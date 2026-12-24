@@ -1,0 +1,81 @@
+:root {
+  /* Verified dark studio console tokens */
+  --bg-app: #1e1e1e;
+  --bg-rail: #171717;
+  --bg-panel: #242424;
+  --bg-panel-hover: #2c2c2c;
+  --bg-elevated: #313131;
+  --bg-input: #141414;
+  --bg-modal: #222222;
+  --bg-overlay: rgba(0, 0, 0, 0.72);
+
+  --border-subtle: #363636;
+  --border-strong: #4a4a4a;
+
+  --text-primary: #fdf7e8;
+  --text-secondary: #b9b1a0;
+  --text-muted: #7f7a70;
+
+  --accent: #fcdf50;
+  --accent-glow: #f5a524;
+  --accent-ink: #191818;
+
+  --live-green: #34d399;
+  --live-green-dim: #1d4d3c;
+  --live-red: #e05252;
+  --live-red-bg: rgba(224, 82, 82, 0.16);
+  --live-red-border: #f06060;
+
+  --font-ui: "Noto Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-multilingual: "Noto Sans", "Noto Sans Tamil", "Noto Sans Malayalam", "Noto Sans Devanagari", sans-serif;
+
+  --topbar-height: 48px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-app);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 1.4;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+  color: inherit;
+}
+
+/* Subtle dark scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #3a3a3a;
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #4f4f4f;
+}

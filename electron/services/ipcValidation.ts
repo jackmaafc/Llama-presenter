@@ -1,0 +1,339 @@
+import { normalizeSectionType, sanitizeLangCode, sanitizeSectionId, slugifySongId } from '../../src/shared/chordpro';
+import type {
+  AppSettings,
+  LanguagePack,
+  LiveState,
+  OutputCategory,
+  OutputConfig,
+  Playlist,
+  PlaylistItem,
+  Song,
+  SongGroup,
+  SongSection,
+} from '../../src/shared/types';
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function asString(value: unknown, maxLen = 10000, fallback = ''): string {
+  if (typeof value !== 'string') return fallback;
+  return value.length > maxLen ? value.slice(0, maxLen) : value;
+}
+
+function asBoolean(value: unknown, fallback = false): boolean {
+  return typeof value === 'boolean' ? value : fallback;
+}
+
+function asNumber(value: unknown, min: number, max: number, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.max(min, Math.min(max, value));
+}
+
+function asSafeColor(value: unknown, fallback: string): string {
+  if (typeof value !== 'string') return fallback;
+  const trimmed = value.trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(trimmed) || /^#[0-9a-fA-F]{3}$/.test(trimmed)) {
+    return trimmed;
+  }
+  return fallback;
+}
+
+const WINDOWS_RESERVED_STEM = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+
+export function validateIdString(value: unknown, label = 'ID'): string {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new Error(`Invalid ${label}.`);
+  }
+  const cleaned = value.trim();
+  if (cleaned.length > 120) {
+    throw new Error(`Invalid ${label} length.`);
+  }
+  // Allow Unicode letters/numbers, spaces, hyphens, underscores for user-placed .cho/.json files,
+  // while strictly blocking path traversal, separators, null bytes, control chars, and reserved names.
+  if (
+    cleaned.includes('\0') ||
+    cleaned.includes('/') ||
+    cleaned.includes('\\') ||
+    cleaned.includes('..') ||
+    cleaned.startsWith('.') ||
+    /[. ]$/.test(cleaned) ||
+    /[<>:"|?*\x00-\x1f]/.test(cleaned) ||
+    WINDOWS_RESERVED_STEM.test(cleaned)
+  ) {
+    throw new Error(`Invalid characters in ${label}.`);
+  }
+  return cleaned;
+}
+
+export function validateQueryString(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value.slice(0, 200);
+}
+
+export function validateSongInput(value: unknown): Song {
+  if (!isRecord(value)) {
+    throw new Error('Song data must be an object.');
+  }
+  const title = asString(value.title, 200).trim();
+  if (!title) {
+    throw new Error('Please enter a song title before saving.');
+  }
+
+  const rawId = asString(value.id, 100).trim();
+  const id = rawId && /^[a-z0-9_-]+$/.test(rawId) ? rawId : slugifySongId(title);
+
+  const altTitles = Array.isArray(value.altTitles)
+    ? value.altTitles.map((item) => asString(item, 200).trim()).filter(Boolean).slice(0, 20)
+    : [];
+
+  const primaryLang = sanitizeLangCode(asString(value.primaryLang, 16, 'en'));
+
+  const rawSections = Array.isArray(value.sections) ? value.sections : [];
+  if (rawSections.length === 0) {
+    throw new Error('A song must contain at least one section.');
+  }
+  if (rawSections.length > 200) {
+    throw new Error('Song has too many sections (limit 200).');
+  }
+
+  const usedIds = new Set<string>();
+  const sections: SongSection[] = rawSections.map((raw, idx) => {
+    if (!isRecord(raw)) {
+      throw new Error(`Section ${idx + 1} is invalid.`);
+    }
+    const type = normalizeSectionType(asString(raw.type, 32, 'verse'));
+    let secId = sanitizeSectionId(asString(raw.id, 40, `v${idx + 1}`), `v${idx + 1}`);
+    if (usedIds.has(secId)) {
+      let bump = 2;
+      while (usedIds.has(`${secId}-${bump}`)) bump += 1;
+      secId = `${secId}-${bump}`;
+    }
+    usedIds.add(secId);
+
+    const lyricsByLang: Record<string, string> = {};
+    if (isRecord(raw.lyricsByLang)) {
+      for (const [langKey, langText] of Object.entries(raw.lyricsByLang)) {
+        const cleanLang = sanitizeLangCode(langKey);
+        lyricsByLang[cleanLang] = asString(langText, 20000, '');
+      }
+    }
+    if (Object.keys(lyricsByLang).length === 0) {
+      lyricsByLang[primaryLang] = '';
+    }
+
+    return {
+      id: secId,
+      type,
+      label: asString(raw.label, 80, secId).trim() || secId,
+      defaultLang: sanitizeLangCode(asString(raw.defaultLang, 16, primaryLang)),
+      lyricsByLang,
+    };
+  });
+
+  const validIds = new Set(sections.map((s) => s.id));
+  const rawOrder = Array.isArray(value.sectionOrder)
+    ? value.sectionOrder.map((item) => sanitizeSectionId(asString(item, 40), '')).filter((idStr) => validIds.has(idStr))
+    : [];
+
+  return {
+    id,
+    filename: `${id}.cho`,
+    title,
+    altTitles,
+    artist: asString(value.artist, 200).trim(),
+    copyright: asString(value.copyright, 300).trim(),
+    key: asString(value.key, 24).trim(),
+    tempo: asString(value.tempo, 24).trim(),
+    sectionOrder: rawOrder.length > 0 ? rawOrder : sections.map((s) => s.id),
+    notes: asString(value.notes, 5000),
+    primaryLang,
+    sections,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function validatePlaylistInput(value: unknown): Playlist {
+  if (!isRecord(value)) {
+    throw new Error('Playlist data must be an object.');
+  }
+  const name = asString(value.name, 120).trim();
+  if (!name) {
+    throw new Error('Please enter a playlist name.');
+  }
+  const id = validateIdString(asString(value.id, 100) || slugifySongId(name, 'playlist'), 'playlist ID');
+
+  const rawItems = Array.isArray(value.items) ? value.items : [];
+  if (rawItems.length > 500) {
+    throw new Error('Playlist cannot exceed 500 items.');
+  }
+
+  const items: PlaylistItem[] = rawItems.map((raw, idx) => {
+    if (!isRecord(raw)) {
+      throw new Error(`Playlist item ${idx + 1} is invalid.`);
+    }
+    const itemId = asString(raw.id, 100).trim().replace(/[^a-zA-Z0-9_-]/g, '') || `item-${idx + 1}`;
+    const songId = validateIdString(raw.songId, 'song ID');
+    return {
+      id: itemId,
+      songId,
+      title: asString(raw.title, 200, songId).trim() || songId,
+    };
+  });
+
+  const now = new Date().toISOString();
+  return {
+    id,
+    name,
+    items,
+    createdAt: asString(value.createdAt, 64, now) || now,
+    updatedAt: now,
+  };
+}
+
+function validateLanguagePack(raw: unknown): LanguagePack | null {
+  if (!isRecord(raw)) return null;
+  const code = sanitizeLangCode(asString(raw.code, 16, ''));
+  const label = asString(raw.label, 60).trim();
+  if (!code || !label) return null;
+  return {
+    code,
+    label,
+    nativeLabel: asString(raw.nativeLabel, 60, label).trim() || label,
+    fontFamily: asString(raw.fontFamily, 200, '"Noto Sans", sans-serif').trim() || '"Noto Sans", sans-serif',
+    isDefault: asBoolean(raw.isDefault, false),
+  };
+}
+
+function validateSongGroup(raw: unknown, idx: number): SongGroup | null {
+  if (!isRecord(raw)) return null;
+  const name = asString(raw.name, 40).trim();
+  if (!name) return null;
+  const id = asString(raw.id, 50).trim().replace(/[^a-zA-Z0-9_-]/g, '') || `group-${idx + 1}`;
+  return {
+    id,
+    name,
+    hotkey: asString(raw.hotkey, 8).trim().slice(0, 1).toUpperCase(),
+    color: asSafeColor(raw.color, '#4B89DC'),
+    type: normalizeSectionType(asString(raw.type, 32, 'verse')),
+  };
+}
+
+function validateOutputConfig(raw: unknown, idx: number): OutputConfig | null {
+  if (!isRecord(raw)) return null;
+  const id = asString(raw.id, 60).trim().replace(/[^a-zA-Z0-9_-]/g, '') || `output-${idx + 1}`;
+  const name = asString(raw.name, 60).trim() || `Output ${idx + 1}`;
+  const catRaw = asString(raw.category, 16, 'AUDIENCE').toUpperCase();
+  const category: OutputCategory =
+    catRaw === 'STREAM' || catRaw === 'STAGE' ? catRaw : 'AUDIENCE';
+  const displayRaw = raw.displayId;
+  const displayId = typeof displayRaw === 'string' && displayRaw.trim() ? displayRaw.trim().slice(0, 100) : null;
+  const languages = Array.isArray(raw.languages)
+    ? Array.from(new Set(raw.languages.map((l) => sanitizeLangCode(asString(l, 16))).filter(Boolean)))
+    : ['en'];
+
+  return {
+    id,
+    name,
+    category,
+    enabled: asBoolean(raw.enabled, true),
+    blanked: asBoolean(raw.blanked, false),
+    displayId,
+    languages,
+    showChords: asBoolean(raw.showChords, false),
+    fontScale: asNumber(raw.fontScale, 0.5, 2.0, 1.0),
+    backgroundColor: asSafeColor(raw.backgroundColor, '#0D0D10'),
+    textAlign: raw.textAlign === 'left' ? 'left' : 'center',
+  };
+}
+
+export function validateSettingsPatch(current: AppSettings, patch: unknown): AppSettings {
+  if (!isRecord(patch)) {
+    throw new Error('Settings update must be an object.');
+  }
+  const next: AppSettings = { ...current };
+
+  if (Array.isArray(patch.languages)) {
+    const validated = patch.languages.map(validateLanguagePack).filter((l): l is LanguagePack => l !== null);
+    if (validated.length > 0) {
+      // Deduplicate by code
+      const seen = new Set<string>();
+      next.languages = validated.filter((l) => {
+        if (seen.has(l.code)) return false;
+        seen.add(l.code);
+        return true;
+      });
+    }
+  }
+
+  if (Array.isArray(patch.groups)) {
+    const validated = patch.groups.map(validateSongGroup).filter((g): g is SongGroup => g !== null);
+    if (validated.length > 0) {
+      next.groups = validated.slice(0, 60);
+    }
+  }
+
+  if (Array.isArray(patch.outputs)) {
+    const validated = patch.outputs.map(validateOutputConfig).filter((o): o is OutputConfig => o !== null);
+    if (validated.length > 0) {
+      next.outputs = validated.slice(0, 16);
+    }
+  }
+
+  if (typeof patch.autoBackupEnabled === 'boolean') {
+    next.autoBackupEnabled = patch.autoBackupEnabled;
+  }
+  if (typeof patch.maxBackups === 'number') {
+    next.maxBackups = Math.round(asNumber(patch.maxBackups, 3, 50, 10));
+  }
+  if (typeof patch.defaultPreviewOutputId === 'string' && patch.defaultPreviewOutputId.trim()) {
+    next.defaultPreviewOutputId = patch.defaultPreviewOutputId.trim().slice(0, 60);
+  }
+  if (typeof patch.leftRailCollapsed === 'boolean') {
+    next.leftRailCollapsed = patch.leftRailCollapsed;
+  }
+
+  return next;
+}
+
+export function validateLiveStateInput(value: unknown): LiveState {
+  if (!isRecord(value)) {
+    throw new Error('Live state must be an object.');
+  }
+  const cleared = asBoolean(value.cleared, true);
+  const songId = typeof value.songId === 'string' && value.songId.trim() ? value.songId.trim().slice(0, 100) : null;
+  const activeSlideIndex =
+    typeof value.activeSlideIndex === 'number' && Number.isInteger(value.activeSlideIndex) && value.activeSlideIndex >= 0
+      ? value.activeSlideIndex
+      : null;
+
+  let slide: LiveState['slide'] = null;
+  if (!cleared && isRecord(value.slide)) {
+    const lyricsByLang: Record<string, string> = {};
+    if (isRecord(value.slide.lyricsByLang)) {
+      for (const [k, v] of Object.entries(value.slide.lyricsByLang)) {
+        lyricsByLang[sanitizeLangCode(k)] = asString(v, 20000, '');
+      }
+    }
+    slide = {
+      slideKey: asString(value.slide.slideKey, 100, '0:v1'),
+      index: asNumber(value.slide.index, 0, 500, 0),
+      sectionId: sanitizeSectionId(asString(value.slide.sectionId, 40, 'v1')),
+      type: normalizeSectionType(asString(value.slide.type, 32, 'verse')),
+      label: asString(value.slide.label, 80, ''),
+      lyricsByLang,
+    };
+  }
+
+  return {
+    songId,
+    songTitle: asString(value.songTitle, 200, ''),
+    playlistId: typeof value.playlistId === 'string' && value.playlistId.trim() ? value.playlistId.trim().slice(0, 100) : null,
+    playlistItemId: typeof value.playlistItemId === 'string' && value.playlistItemId.trim() ? value.playlistItemId.trim().slice(0, 100) : null,
+    activeSlideIndex: cleared ? null : activeSlideIndex,
+    totalSlides: asNumber(value.totalSlides, 0, 500, 0),
+    slide: cleared ? null : slide,
+    cleared,
+    updatedAt: Date.now(),
+  };
+}

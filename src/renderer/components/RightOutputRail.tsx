@@ -1,0 +1,230 @@
+import React from 'react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Eraser,
+  ExternalLink,
+  X,
+} from 'lucide-react';
+import type { LanguagePack, LiveState, OutputConfig } from '@shared/types';
+import { SlideTextView } from './SlideTextView';
+
+interface RightOutputRailProps {
+  outputs: OutputConfig[];
+  openOutputIds: string[];
+  previewOutputId: string;
+  languages: LanguagePack[];
+  liveState: LiveState;
+  canPrevSlide: boolean;
+  canNextSlide: boolean;
+  onSelectPreviewOutput: (outputId: string) => void;
+  onToggleBlankOutput: (outputId: string) => void;
+  onOpenPreviewWindow: (outputId: string) => void;
+  onClearLyrics: () => void;
+  onClearEverything: () => void;
+  onPrevSlide: () => void;
+  onNextSlide: () => void;
+}
+
+export const RightOutputRail: React.FC<RightOutputRailProps> = ({
+  outputs,
+  openOutputIds,
+  previewOutputId,
+  languages,
+  liveState,
+  canPrevSlide,
+  canNextSlide,
+  onSelectPreviewOutput,
+  onToggleBlankOutput,
+  onOpenPreviewWindow,
+  onClearLyrics,
+  onClearEverything,
+  onPrevSlide,
+  onNextSlide,
+}) => {
+  const previewOutput =
+    outputs.find((o) => o.id === previewOutputId) || outputs[0] || null;
+  const hasLiveContent = !liveState.cleared && liveState.slide !== null;
+  const isPreviewOpen = previewOutput ? openOutputIds.includes(previewOutput.id) : false;
+
+  return (
+    <aside className="right-rail">
+      {/* Live output blank toggles */}
+      <div className="output-toggles-row">
+        {outputs.map((out) => {
+          const isOpen = openOutputIds.includes(out.id);
+          const dotClass = !out.enabled
+            ? 'off'
+            : out.blanked
+              ? 'amber'
+              : hasLiveContent && isOpen
+                ? 'red'
+                : 'green';
+
+          return (
+            <button
+              key={out.id}
+              type="button"
+              className={`output-toggle-pill ${out.blanked ? 'blanked' : ''} ${!out.enabled ? 'disabled' : ''}`}
+              onClick={() => onToggleBlankOutput(out.id)}
+              title={
+                !out.enabled
+                  ? `${out.name} is disabled in Display Manager`
+                  : out.blanked
+                    ? `${out.name} is blanked — click to show live output`
+                    : `Click to blank ${out.name}`
+              }
+            >
+              <span className={`dot ${dotClass}`} />
+              <span>{out.name}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Live Preview Canvas + Vertical Clear Strip */}
+      <div className="preview-area">
+        <div className="preview-main-col">
+          <div
+            className="mini-preview-frame"
+            style={{
+              backgroundColor: previewOutput?.backgroundColor || '#0D0D10',
+            }}
+          >
+            {previewOutput && (
+              <span className="mini-preview-badge">
+                {previewOutput.name}
+                {previewOutput.blanked ? ' · Blanked' : ''}
+              </span>
+            )}
+
+            {!previewOutput || !previewOutput.enabled ? (
+              <span className="mini-preview-blank">Output Disabled</span>
+            ) : previewOutput.blanked ? (
+              <span className="mini-preview-blank">Screen Blanked</span>
+            ) : !hasLiveContent || !liveState.slide ? (
+              <span className="mini-preview-blank">No Live Slide</span>
+            ) : liveState.slide.type === 'blank' ? (
+              <span className="mini-preview-blank">Blank Slide</span>
+            ) : (
+              <SlideTextView
+                lyricsByLang={liveState.slide.lyricsByLang}
+                languagesToShow={previewOutput.languages}
+                allLanguages={languages}
+                showChords={previewOutput.showChords}
+                align={previewOutput.textAlign}
+                mode="preview"
+                baseFontSizePx={Math.round(13 * previewOutput.fontScale)}
+              />
+            )}
+          </div>
+
+          <div className="preview-tabs">
+            {outputs.map((out) => (
+              <button
+                key={out.id}
+                type="button"
+                className={`preview-tab ${out.id === previewOutput?.id ? 'active' : ''}`}
+                onClick={() => onSelectPreviewOutput(out.id)}
+              >
+                {out.name}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Dedicated vertical Clear strip (only real working Phase 1 controls) */}
+        <div className="clear-strip">
+          <button
+            type="button"
+            className="clear-strip-btn"
+            disabled={!hasLiveContent}
+            onClick={onClearLyrics}
+            title="Clear Lyric/Verse (Esc)"
+          >
+            <Eraser size={14} />
+            <span>Lyric</span>
+          </button>
+
+          <button
+            type="button"
+            className="clear-strip-btn"
+            disabled={!previewOutput}
+            onClick={() => previewOutput && onOpenPreviewWindow(previewOutput.id)}
+            title={`Open a separate Preview Window for ${previewOutput?.name || 'output'}`}
+          >
+            <ExternalLink size={14} />
+            <span>{isPreviewOpen ? 'Focus' : 'Open'}</span>
+          </button>
+
+          <button
+            type="button"
+            className="clear-strip-btn clear-all"
+            disabled={!hasLiveContent && outputs.every((o) => o.blanked)}
+            onClick={onClearEverything}
+            title="Clear Everything — clear lyrics and blank all active outputs"
+          >
+            <X size={16} />
+            <span>Clear</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Live Slide Transport */}
+      <div className="right-panel-card">
+        <div className="right-panel-title">
+          Live Controls
+          {hasLiveContent && liveState.totalSlides > 0 && (
+            <span style={{ float: 'right', color: 'var(--text-secondary)' }}>
+              {(liveState.activeSlideIndex ?? 0) + 1} / {liveState.totalSlides}
+            </span>
+          )}
+        </div>
+        <div className="nav-controls-row">
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={!canPrevSlide}
+            onClick={onPrevSlide}
+          >
+            <ChevronLeft size={14} />
+            <span>Prev</span>
+          </button>
+          <button
+            type="button"
+            className="btn-accent"
+            disabled={!canNextSlide}
+            onClick={onNextSlide}
+          >
+            <span>Next</span>
+            <ChevronRight size={14} />
+          </button>
+        </div>
+        {previewOutput && (
+          <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+            Showing languages:{' '}
+            <strong style={{ color: 'var(--text-secondary)' }}>
+              {previewOutput.languages.length > 0
+                ? previewOutput.languages.map((c) => c.toUpperCase()).join(' + ')
+                : 'Auto'}
+            </strong>
+            {previewOutput.showChords ? ' · Chords ON' : ' · Chords OFF'}
+          </div>
+        )}
+      </div>
+
+      {/* Keyboard shortcuts */}
+      <div className="right-panel-card">
+        <div className="right-panel-title">Keyboard Shortcuts</div>
+        <div className="shortcut-grid">
+          <span className="kbd">→ / ↓ / Space</span>
+          <span>Next slide</span>
+          <span className="kbd">← / ↑</span>
+          <span>Previous slide</span>
+          <span className="kbd">Esc</span>
+          <span>Clear lyric layer</span>
+        </div>
+      </div>
+    </aside>
+  );
+};

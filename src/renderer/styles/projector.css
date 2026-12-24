@@ -1,0 +1,129 @@
+html,
+body.projector-body,
+#projector-root {
+  margin: 0;
+  padding: 0;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background: transparent;
+  font-family: "Noto Sans", "Noto Sans Tamil", "Noto Sans Malayalam", "Noto Sans Devanagari", sans-serif;
+}
+
+.projector-canvas {
+  width: 100vw;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 6vh 7vw;
+  box-sizing: border-box;
+  color: #fdf7e8;
+  user-select: none;
+  transition: background-color 180ms ease;
+}
+
+.projector-lyrics-wrap {
+  width: 100%;
+  max-width: 92vw;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65em;
+}
+
+.projector-lang-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2em;
+}
+
+.projector-line {
+  line-height: 1.24;
+  letter-spacing: -0.005em;
+  text-shadow: 0 3px 16px rgba(0, 0, 0, 0.72);
+  word-break: break-word;
+}
+
+.projector-chords-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  row-gap: 0.15em;
+}
+
+.projector-chords-row.center {
+  justify-content: center;
+}
+
+.projector-chords-row.left {
+  justify-content: flex-start;
+}
+
+.projector-chord-seg {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  white-space: pre;
+}
+
+.projector-chord-label {
+  font-size: 0.58em;
+  font-weight: 700;
+  color: #fcdf50;
+  line-height: 1.1;
+  min-height: 1.1em;
+  padding-right: 0.28em;
+  font-family: "Noto Sans", sans-serif;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.85);
+}
+
+.projector-preview-chip {
+  position: fixed;
+  top: 12px;
+  right: 12px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: rgba(253, 247, 232, 0.78);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+
+/* Identify Screens overlay */
+.identify-overlay {
+  width: 100vw;
+  height: 100vh;
+  background: rgba(15, 15, 18, 0.86);
+  border: 8px solid #fcdf50;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: #fdf7e8;
+  cursor: pointer;
+  user-select: none;
+}
+
+.identify-number {
+  font-size: min(18vw, 180px);
+  font-weight: 800;
+  line-height: 1;
+  color: #fcdf50;
+  text-shadow: 0 6px 24px rgba(245, 165, 36, 0.4);
+}
+
+.identify-title {
+  font-size: min(4vw, 38px);
+  font-weight: 700;
+}
+
+.identify-sub {
+  font-size: min(2.2vw, 20px);
+  color: #b9b1a0;
+}
