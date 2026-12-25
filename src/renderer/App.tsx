@@ -9,6 +9,33 @@ import {
 } from '@shared/bible';
 import { expandSongSlides, slugifySongId } from '@shared/chordpro';
 import {
+  createDefaultStageStudioState,
+  executeActionSteps,
+  getActiveLook,
+  recallLookSlot,
+  type ActionItem,
+  type AudienceLook,
+  type LiveStudioSnapshot,
+  type LookSlots,
+  type StageStudioState,
+  type TestPatternType,
+} from '@shared/looksActions';
+import {
+  pruneExpiredOverlays,
+  toActiveMessage,
+  toActiveProp,
+  type ActiveMessageState,
+  type ActivePropState,
+  type PropItem,
+  type StageMessageItem,
+} from '@shared/messagesProps';
+import {
+  hasAnyRunningTimer,
+  tickTimerCollections,
+  type StageDisplayConfig,
+  type StageTimer,
+} from '@shared/stage';
+import {
   BUILT_IN_GRADIENTS,
   createEmptyMediaLibrary,
   toMediaBackgroundState,
@@ -44,21 +71,26 @@ import type {
   SongSlide,
   SongSummary,
 } from '@shared/types';
+import { ActionEditorModal } from './components/ActionEditorModal';
 import { BibleBrowseModal } from './components/BibleBrowseModal';
 import { BibleImportModal } from './components/BibleImportModal';
 import { DisplayModal } from './components/DisplayModal';
 import { IpadChordModal } from './components/IpadChordModal';
 import { LeftRail } from './components/LeftRail';
 import { LibrarySidebar } from './components/LibrarySidebar';
+import { LooksModal } from './components/LooksModal';
 import { MediaInspectorModal } from './components/MediaInspectorModal';
 import { MediaTray } from './components/MediaTray';
+import { MessagesView } from './components/MessagesView';
 import { PlaylistModal } from './components/PlaylistModal';
 import { RightOutputRail } from './components/RightOutputRail';
 import { ScriptureView, type ScripturePassageBlock } from './components/ScriptureView';
 import { SettingsModal, type SettingsTab } from './components/SettingsModal';
 import { SongEditorModal } from './components/SongEditorModal';
 import { SongGridView } from './components/SongGridView';
+import { StageView } from './components/StageView';
 import { TemplateEditorModal } from './components/TemplateEditorModal';
+import { TestPatternsModal } from './components/TestPatternsModal';
 import { TopBar, type WorkspaceMode } from './components/TopBar';
 import { getApi } from './utils/api';
 
@@ -169,6 +201,22 @@ export const App: React.FC = () => {
   mediaLibraryRef.current = mediaLibrary;
   const globalMediaTransitionRef = useRef<TransitionSettings>(DEFAULT_MEDIA_TRANSITION);
 
+  // Phase 5: Stage Display, Timers, Messages, Props, Looks A-D, Actions, Test Patterns
+  const [studioState, setStudioState] = useState<StageStudioState>(() => createDefaultStageStudioState());
+  const [activeMessages, setActiveMessages] = useState<ActiveMessageState[]>([]);
+  const [activeProps, setActiveProps] = useState<ActivePropState[]>([]);
+  const [activeTestPatterns, setActiveTestPatterns] = useState<Record<string, TestPatternType>>({});
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const studioStateRef = useRef<StageStudioState>(studioState);
+  studioStateRef.current = studioState;
+  const activeMessagesRef = useRef<ActiveMessageState[]>(activeMessages);
+  activeMessagesRef.current = activeMessages;
+  const activePropsRef = useRef<ActivePropState[]>(activeProps);
+  activePropsRef.current = activeProps;
+  const activeTestPatternsRef = useRef<Record<string, TestPatternType>>(activeTestPatterns);
+  activeTestPatternsRef.current = activeTestPatterns;
+  const studioSaveTimerRef = useRef<number | null>(null);
+
   // Modals
   const [songEditorState, setSongEditorState] = useState<{
     mode: 'new' | 'edit' | 'quick-import';
@@ -188,6 +236,12 @@ export const App: React.FC = () => {
   const [bibleImportOpen, setBibleImportOpen] = useState(false);
   const [templateModalOpen, setTemplateModalOpen] = useState(false);
   const [inspectingMediaId, setInspectingMediaId] = useState<string | null>(null);
+  const [looksModalOpen, setLooksModalOpen] = useState(false);
+  const [testPatternsModalOpen, setTestPatternsModalOpen] = useState(false);
+  const [actionEditorState, setActionEditorState] = useState<{
+    action: ActionItem;
+    isNew: boolean;
+  } | null>(null);
 
   const [toast, setToast] = useState<ToastState | null>(null);
   const toastTimer = useRef<number | null>(null);
@@ -208,6 +262,7 @@ export const App: React.FC = () => {
     bibles?: BibleTranslationSummary[];
     templates?: SlideTemplate[];
     mediaLibrary?: MediaLibraryData;
+    stageStudio?: StageStudioState;
   }) => {
     setSettings(snap.settings);
     setSongs(snap.songs);
@@ -220,6 +275,10 @@ export const App: React.FC = () => {
     }
     if (snap.mediaLibrary) {
       setMediaLibrary(snap.mediaLibrary);
+    }
+    if (snap.stageStudio) {
+      studioStateRef.current = snap.stageStudio;
+      setStudioState(snap.stageStudio);
     }
     if (Array.isArray(snap.bibles)) {
       setBibles(snap.bibles);
@@ -301,6 +360,12 @@ export const App: React.FC = () => {
               setSelectedSong(firstSongRes.data);
             }
           }
+          if (mounted) {
+            void publishLive(
+              { ...INITIAL_LIVE_STATE, updatedAt: Date.now() },
+              { studio: snapRes.data.stageStudio },
+            );
+          }
         } else {
           showToast(snapRes.error || 'Could not initialize ChurchDesk library.', 'error');
         }
@@ -351,14 +416,168 @@ export const App: React.FC = () => {
 
   const slides = useMemo(() => (selectedSong ? expandSongSlides(selectedSong) : []), [selectedSong]);
 
-  const publishLive = useCallback(async (next: LiveState) => {
-    liveStateRef.current = next;
-    setLiveState(next);
-    try {
-      await getApi().publishLiveState(next);
-    } catch {
-      // Keep UI responsive
+  const buildStudioSnapshot = useCallback(
+    (
+      studioOverride?: StageStudioState,
+      msgOverride?: ActiveMessageState[],
+      propOverride?: ActivePropState[],
+      patternOverride?: Record<string, TestPatternType>,
+    ): LiveStudioSnapshot => {
+      const s = studioOverride ?? studioStateRef.current;
+      return {
+        activeLook: getActiveLook(s),
+        activeMessages: msgOverride ?? activeMessagesRef.current,
+        activeProps: propOverride ?? activePropsRef.current,
+        stageConfig: s.stageConfig,
+        stageTimers: s.stageTimers,
+        generalTimers: s.generalTimers,
+        customVariables: s.customVariables,
+        activeTestPatterns: patternOverride ?? activeTestPatternsRef.current,
+      };
+    },
+    [],
+  );
+
+  const publishLive = useCallback(
+    async (
+      next: LiveState,
+      overrides?: {
+        studio?: StageStudioState;
+        activeMessages?: ActiveMessageState[];
+        activeProps?: ActivePropState[];
+        activeTestPatterns?: Record<string, TestPatternType>;
+      },
+    ) => {
+      const enriched: LiveState = {
+        ...next,
+        studio: buildStudioSnapshot(
+          overrides?.studio,
+          overrides?.activeMessages,
+          overrides?.activeProps,
+          overrides?.activeTestPatterns,
+        ),
+      };
+      liveStateRef.current = enriched;
+      setLiveState(enriched);
+      try {
+        await getApi().publishLiveState(enriched);
+      } catch {
+        // Keep UI responsive
+      }
+    },
+    [buildStudioSnapshot],
+  );
+
+  const persistStudioState = useCallback((next: StageStudioState, immediate = false) => {
+    studioStateRef.current = next;
+    setStudioState(next);
+    if (studioSaveTimerRef.current) {
+      window.clearTimeout(studioSaveTimerRef.current);
+      studioSaveTimerRef.current = null;
     }
+    const doSave = () => {
+      void getApi().saveStageStudio(studioStateRef.current);
+    };
+    if (immediate) doSave();
+    else studioSaveTimerRef.current = window.setTimeout(doSave, 220);
+  }, []);
+
+  const commitStudioAndSync = useCallback(
+    (
+      next: StageStudioState,
+      options?: {
+        immediate?: boolean;
+        messages?: ActiveMessageState[];
+        props?: ActivePropState[];
+        patterns?: Record<string, TestPatternType>;
+      },
+    ) => {
+      persistStudioState(next, options?.immediate ?? true);
+      if (options?.messages !== undefined) {
+        activeMessagesRef.current = options.messages;
+        setActiveMessages(options.messages);
+      }
+      if (options?.props !== undefined) {
+        activePropsRef.current = options.props;
+        setActiveProps(options.props);
+      }
+      if (options?.patterns !== undefined) {
+        activeTestPatternsRef.current = options.patterns;
+        setActiveTestPatterns(options.patterns);
+      }
+      void publishLive(
+        {
+          ...liveStateRef.current,
+          updatedAt: Date.now(),
+        },
+        {
+          studio: next,
+          activeMessages: options?.messages,
+          activeProps: options?.props,
+          activeTestPatterns: options?.patterns,
+        },
+      );
+    },
+    [persistStudioState, publishLive],
+  );
+
+  // 1-second clock + timer tick + auto-dismiss expired messages/props
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      const now = Date.now();
+      setNowMs(now);
+
+      const s = studioStateRef.current;
+      let shouldPublish = false;
+      let nextStudio = s;
+      let nextMsgs = activeMessagesRef.current;
+      let nextProps = activePropsRef.current;
+
+      if (hasAnyRunningTimer(s.stageTimers, s.generalTimers)) {
+        const ticked = tickTimerCollections(s.stageTimers, s.generalTimers, now);
+        if (ticked.changed) {
+          nextStudio = {
+            ...s,
+            stageTimers: ticked.stageTimers,
+            generalTimers: ticked.generalTimers,
+          };
+          studioStateRef.current = nextStudio;
+          setStudioState(nextStudio);
+          shouldPublish = true;
+        }
+      }
+
+      const prunedMsgs = pruneExpiredOverlays(nextMsgs, now);
+      if (prunedMsgs.changed) {
+        nextMsgs = prunedMsgs.items;
+        activeMessagesRef.current = nextMsgs;
+        setActiveMessages(nextMsgs);
+        shouldPublish = true;
+      }
+
+      const prunedProps = pruneExpiredOverlays(nextProps, now);
+      if (prunedProps.changed) {
+        nextProps = prunedProps.items;
+        activePropsRef.current = nextProps;
+        setActiveProps(nextProps);
+        shouldPublish = true;
+      }
+
+      if (shouldPublish) {
+        void publishLive(
+          { ...liveStateRef.current, updatedAt: now },
+          { studio: nextStudio, activeMessages: nextMsgs, activeProps: nextProps },
+        );
+      }
+    }, 1000);
+
+    return () => window.clearInterval(interval);
+  }, [publishLive]);
+
+  useEffect(() => {
+    return () => {
+      if (studioSaveTimerRef.current) window.clearTimeout(studioSaveTimerRef.current);
+    };
   }, []);
 
   const handleSelectSong = useCallback(
@@ -452,6 +671,7 @@ export const App: React.FC = () => {
           ...cur,
           activeSlideIndex: null,
           slide: null,
+          nextSlide: null,
           cleared: true,
           lyricTransition,
           mediaTransition: globalMediaTransition,
@@ -468,6 +688,7 @@ export const App: React.FC = () => {
         activeSlideIndex: slide.index,
         totalSlides: slides.length,
         slide,
+        nextSlide: slides[slide.index + 1] ?? null,
         cleared: false,
         backgroundMedia: cur.backgroundMedia ?? null,
         lyricTransition,
@@ -483,7 +704,7 @@ export const App: React.FC = () => {
       globalMediaTransition,
       publishLive,
       selectedSong,
-      slides.length,
+      slides,
     ],
   );
 
@@ -493,6 +714,7 @@ export const App: React.FC = () => {
       ...cur,
       activeSlideIndex: null,
       slide: null,
+      nextSlide: null,
       cleared: true,
       updatedAt: Date.now(),
     });
@@ -542,20 +764,28 @@ export const App: React.FC = () => {
 
   const handleClearEverything = useCallback(() => {
     const cur = liveStateRef.current;
-    void publishLive({
-      ...cur,
-      activeSlideIndex: null,
-      slide: null,
-      cleared: true,
-      backgroundMedia: null,
-      mediaTransition: globalMediaTransition,
-      updatedAt: Date.now(),
-    });
+    activeMessagesRef.current = [];
+    activePropsRef.current = [];
+    setActiveMessages([]);
+    setActiveProps([]);
+    void publishLive(
+      {
+        ...cur,
+        activeSlideIndex: null,
+        slide: null,
+        nextSlide: null,
+        cleared: true,
+        backgroundMedia: null,
+        mediaTransition: globalMediaTransition,
+        updatedAt: Date.now(),
+      },
+      { activeMessages: [], activeProps: [] },
+    );
     if (settings) {
       const blankedOutputs = settings.outputs.map((o) => ({ ...o, blanked: true }));
       void handleSaveSettingsPatch({ outputs: blankedOutputs });
     }
-    showToast('All screens cleared (lyrics & background media).', 'info');
+    showToast('All screens cleared (lyrics, media, messages & props).', 'info');
   }, [globalMediaTransition, handleSaveSettingsPatch, publishLive, settings, showToast]);
 
   const handleToggleBlankOutput = useCallback(
@@ -729,6 +959,7 @@ export const App: React.FC = () => {
           ...cur,
           activeSlideIndex: null,
           slide: null,
+          nextSlide: null,
           cleared: true,
           updatedAt: Date.now(),
         });
@@ -736,6 +967,8 @@ export const App: React.FC = () => {
       }
 
       const slide = buildScriptureSlide(block, card, index);
+      const nextCard = block.cards[index + 1];
+      const nextSlide = nextCard ? buildScriptureSlide(block, nextCard, index + 1) : null;
       void publishLive({
         songId: liveSongId,
         songTitle: block.reference,
@@ -744,6 +977,7 @@ export const App: React.FC = () => {
         activeSlideIndex: index,
         totalSlides: block.cards.length,
         slide,
+        nextSlide,
         cleared: false,
         backgroundMedia: cur.backgroundMedia ?? null,
         lyricTransition: globalLyricTransition,
@@ -796,15 +1030,18 @@ export const App: React.FC = () => {
       );
       if (!liveState.cleared && liveState.songId === `scripture:${blockId}` && liveState.activeSlideIndex !== null) {
         const shiftedIndex = direction === 'prev' ? liveState.activeSlideIndex + 1 : liveState.activeSlideIndex;
+        const updatedBlock = { ...block, cards: nextCards };
+        const nextCard = nextCards[shiftedIndex + 1];
         void publishLive({
           ...liveState,
           activeSlideIndex: shiftedIndex,
           totalSlides: nextCards.length,
+          nextSlide: nextCard ? buildScriptureSlide(updatedBlock, nextCard, shiftedIndex + 1) : null,
           updatedAt: Date.now(),
         });
       }
     },
-    [getTranslationIdsForLookup, liveState, publishLive, scriptureBlocks, showToast],
+    [buildScriptureSlide, getTranslationIdsForLookup, liveState, publishLive, scriptureBlocks, showToast],
   );
 
   const handleJoinWithNext = useCallback((blockId: string, cardIndex: number) => {
@@ -819,12 +1056,15 @@ export const App: React.FC = () => {
     if (!liveState.cleared && liveState.songId === `scripture:${blockId}` && liveState.activeSlideIndex !== null) {
       const idx = liveState.activeSlideIndex;
       const nextIdx = idx > cardIndex ? idx - 1 : idx;
-      const slide = buildScriptureSlide({ ...block, cards: nextCards }, nextCards[nextIdx], nextIdx);
+      const updatedBlock = { ...block, cards: nextCards };
+      const slide = buildScriptureSlide(updatedBlock, nextCards[nextIdx], nextIdx);
+      const nextCard = nextCards[nextIdx + 1];
       void publishLive({
         ...liveState,
         activeSlideIndex: nextIdx,
         totalSlides: nextCards.length,
         slide: idx === cardIndex || idx === cardIndex + 1 ? slide : liveState.slide,
+        nextSlide: nextCard ? buildScriptureSlide(updatedBlock, nextCard, nextIdx + 1) : null,
         updatedAt: Date.now(),
       });
     }
@@ -843,12 +1083,15 @@ export const App: React.FC = () => {
     if (!liveState.cleared && liveState.songId === `scripture:${blockId}` && liveState.activeSlideIndex !== null) {
       const idx = liveState.activeSlideIndex;
       const nextIdx = idx > cardIndex ? idx + (parts.length - 1) : idx;
-      const slide = buildScriptureSlide({ ...block, cards: nextCards }, nextCards[nextIdx], nextIdx);
+      const updatedBlock = { ...block, cards: nextCards };
+      const slide = buildScriptureSlide(updatedBlock, nextCards[nextIdx], nextIdx);
+      const nextCard = nextCards[nextIdx + 1];
       void publishLive({
         ...liveState,
         activeSlideIndex: nextIdx,
         totalSlides: nextCards.length,
         slide: idx === cardIndex ? slide : liveState.slide,
+        nextSlide: nextCard ? buildScriptureSlide(updatedBlock, nextCard, nextIdx + 1) : null,
         updatedAt: Date.now(),
       });
     }
@@ -884,20 +1127,24 @@ export const App: React.FC = () => {
           ...liveState,
           activeSlideIndex: null,
           slide: null,
+          nextSlide: null,
           cleared: true,
           updatedAt: Date.now(),
         });
       } else {
         const nextIdx = idx > cardIndex ? idx - 1 : idx;
+        const updatedBlock = { ...block, cards: nextCards };
+        const nextCard = nextCards[nextIdx + 1];
         void publishLive({
           ...liveState,
           activeSlideIndex: nextIdx,
           totalSlides: nextCards.length,
+          nextSlide: nextCard ? buildScriptureSlide(updatedBlock, nextCard, nextIdx + 1) : null,
           updatedAt: Date.now(),
         });
       }
     }
-  }, [liveState, publishLive, scriptureBlocks]);
+  }, [buildScriptureSlide, liveState, publishLive, scriptureBlocks]);
 
   const handleMoveScriptureBlock = useCallback((blockId: string, direction: -1 | 1) => {
     setScriptureBlocks((prev) => {
@@ -989,6 +1236,7 @@ export const App: React.FC = () => {
       const nextIdx = Math.max(0, currentIdx - 1);
       const card = activeScriptureBlock.cards[nextIdx];
       if (!card) return;
+      const nextCard = activeScriptureBlock.cards[nextIdx + 1];
       void publishLive({
         songId: liveId,
         songTitle: activeScriptureBlock.reference,
@@ -997,6 +1245,7 @@ export const App: React.FC = () => {
         activeSlideIndex: nextIdx,
         totalSlides: activeScriptureBlock.cards.length,
         slide: buildScriptureSlide(activeScriptureBlock, card, nextIdx),
+        nextSlide: nextCard ? buildScriptureSlide(activeScriptureBlock, nextCard, nextIdx + 1) : null,
         cleared: false,
         backgroundMedia: liveState.backgroundMedia ?? null,
         lyricTransition: globalLyricTransition,
@@ -1022,6 +1271,7 @@ export const App: React.FC = () => {
       activeSlideIndex: nextIdx,
       totalSlides: slides.length,
       slide: target,
+      nextSlide: slides[nextIdx + 1] ?? null,
       cleared: false,
       backgroundMedia: liveState.backgroundMedia ?? null,
       lyricTransition: resolveEffectiveTransition(selectedSong.transition, globalLyricTransition),
@@ -1050,6 +1300,7 @@ export const App: React.FC = () => {
       const nextIdx = Math.min(activeScriptureBlock.cards.length - 1, currentIdx + 1);
       const card = activeScriptureBlock.cards[nextIdx];
       if (!card) return;
+      const nextCard = activeScriptureBlock.cards[nextIdx + 1];
       void publishLive({
         songId: liveId,
         songTitle: activeScriptureBlock.reference,
@@ -1058,6 +1309,7 @@ export const App: React.FC = () => {
         activeSlideIndex: nextIdx,
         totalSlides: activeScriptureBlock.cards.length,
         slide: buildScriptureSlide(activeScriptureBlock, card, nextIdx),
+        nextSlide: nextCard ? buildScriptureSlide(activeScriptureBlock, nextCard, nextIdx + 1) : null,
         cleared: false,
         backgroundMedia: liveState.backgroundMedia ?? null,
         lyricTransition: globalLyricTransition,
@@ -1083,6 +1335,7 @@ export const App: React.FC = () => {
       activeSlideIndex: nextIdx,
       totalSlides: slides.length,
       slide: target,
+      nextSlide: slides[nextIdx + 1] ?? null,
       cleared: false,
       backgroundMedia: liveState.backgroundMedia ?? null,
       lyricTransition: resolveEffectiveTransition(selectedSong.transition, globalLyricTransition),
@@ -1113,7 +1366,10 @@ export const App: React.FC = () => {
     bibleBrowseOpen ||
     bibleImportOpen ||
     templateModalOpen ||
-    Boolean(inspectingMediaId);
+    Boolean(inspectingMediaId) ||
+    looksModalOpen ||
+    testPatternsModalOpen ||
+    Boolean(actionEditorState);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1159,13 +1415,16 @@ export const App: React.FC = () => {
     // Keep live state updated if operator edited the live song
     if (!liveState.cleared && liveState.songId === saved.id && liveState.activeSlideIndex !== null) {
       const updatedSlides = expandSongSlides(saved);
-      const slide = updatedSlides[Math.min(liveState.activeSlideIndex, updatedSlides.length - 1)] || null;
+      const clampedIdx = Math.min(liveState.activeSlideIndex, updatedSlides.length - 1);
+      const slide = updatedSlides[clampedIdx] || null;
       if (slide) {
         void publishLive({
           ...liveState,
           songTitle: saved.title,
+          activeSlideIndex: clampedIdx,
           totalSlides: updatedSlides.length,
           slide,
+          nextSlide: updatedSlides[clampedIdx + 1] ?? null,
           songTemplateId: saved.templateId || null,
           lyricTransition: resolveEffectiveTransition(saved.transition, globalLyricTransition),
           updatedAt: Date.now(),
@@ -1308,7 +1567,21 @@ export const App: React.FC = () => {
     if (res.ok && res.data) {
       applySnapshot(res.data);
       setActivePlaylistItemId(null);
-      await publishLive({ ...INITIAL_LIVE_STATE, updatedAt: Date.now() });
+      activeMessagesRef.current = [];
+      activePropsRef.current = [];
+      activeTestPatternsRef.current = {};
+      setActiveMessages([]);
+      setActiveProps([]);
+      setActiveTestPatterns({});
+      await publishLive(
+        { ...INITIAL_LIVE_STATE, updatedAt: Date.now() },
+        {
+          studio: res.data.stageStudio,
+          activeMessages: [],
+          activeProps: [],
+          activeTestPatterns: {},
+        },
+      );
       if (res.data.songs.length > 0) {
         const firstSongRes = await getApi().getSong(res.data.songs[0].id);
         setSelectedSong(firstSongRes.ok && firstSongRes.data ? firstSongRes.data : null);
@@ -1648,6 +1921,307 @@ export const App: React.FC = () => {
     }
   };
 
+  // ---- Phase 5: Stage Display, Timers, Messages, Props, Looks A-D, Actions & Test Patterns ----
+
+  const syncLiveStudioOnly = useCallback(
+    (overrides: {
+      activeMessages?: ActiveMessageState[];
+      activeProps?: ActivePropState[];
+      activeTestPatterns?: Record<string, TestPatternType>;
+    }) => {
+      if (overrides.activeMessages !== undefined) {
+        activeMessagesRef.current = overrides.activeMessages;
+        setActiveMessages(overrides.activeMessages);
+      }
+      if (overrides.activeProps !== undefined) {
+        activePropsRef.current = overrides.activeProps;
+        setActiveProps(overrides.activeProps);
+      }
+      if (overrides.activeTestPatterns !== undefined) {
+        activeTestPatternsRef.current = overrides.activeTestPatterns;
+        setActiveTestPatterns(overrides.activeTestPatterns);
+      }
+      void publishLive(
+        {
+          ...liveStateRef.current,
+          updatedAt: Date.now(),
+        },
+        overrides,
+      );
+    },
+    [publishLive],
+  );
+
+  const handleSelectLook = useCallback(
+    (lookId: string) => {
+      const s = studioStateRef.current;
+      if (!s.looks.some((l) => l.id === lookId)) return;
+      commitStudioAndSync({ ...s, activeLookId: lookId });
+    },
+    [commitStudioAndSync],
+  );
+
+  const handleRecallLookSlot = useCallback(
+    (slotIndex: 0 | 1 | 2 | 3) => {
+      const { nextState, recalledLook } = recallLookSlot(studioStateRef.current, slotIndex);
+      if (!recalledLook) return;
+      commitStudioAndSync(nextState);
+    },
+    [commitStudioAndSync],
+  );
+
+  const handleSaveLooks = useCallback(
+    (looks: AudienceLook[], lookSlots: LookSlots, activeLookId: string) => {
+      commitStudioAndSync({
+        ...studioStateRef.current,
+        looks,
+        lookSlots,
+        activeLookId,
+      });
+      showToast('Audience Looks saved.', 'success');
+    },
+    [commitStudioAndSync, showToast],
+  );
+
+  const handleUpdateMessages = useCallback(
+    (nextMessages: StageMessageItem[]) => {
+      commitStudioAndSync(
+        { ...studioStateRef.current, messages: nextMessages },
+        { immediate: false },
+      );
+    },
+    [commitStudioAndSync],
+  );
+
+  const handleUpdateVariables = useCallback(
+    (nextVariables: Record<string, string>) => {
+      commitStudioAndSync(
+        { ...studioStateRef.current, customVariables: nextVariables },
+        { immediate: false },
+      );
+    },
+    [commitStudioAndSync],
+  );
+
+  const handleShowMessage = useCallback(
+    (msg: StageMessageItem) => {
+      const now = Date.now();
+      const active = toActiveMessage(msg, now);
+      const nextMsgs = [
+        ...activeMessagesRef.current.filter((m) => m.id !== msg.id),
+        active,
+      ];
+      syncLiveStudioOnly({ activeMessages: nextMsgs });
+    },
+    [syncLiveStudioOnly],
+  );
+
+  const handleFlashMessage = useCallback(
+    (item: StageMessageItem) => {
+      const now = Date.now();
+      const flashSec = item.dismissSec > 0 ? item.dismissSec : 5;
+      const active = toActiveMessage({ ...item, dismissSec: flashSec }, now);
+      const nextMsgs = [
+        ...activeMessagesRef.current.filter((m) => m.id !== item.id),
+        active,
+      ];
+      syncLiveStudioOnly({ activeMessages: nextMsgs });
+    },
+    [syncLiveStudioOnly],
+  );
+
+  const handleHideMessage = useCallback(
+    (msgId: string) => {
+      const nextMsgs = activeMessagesRef.current.filter((m) => m.id !== msgId);
+      syncLiveStudioOnly({ activeMessages: nextMsgs });
+    },
+    [syncLiveStudioOnly],
+  );
+
+  const handleClearMessages = useCallback(() => {
+    syncLiveStudioOnly({ activeMessages: [] });
+  }, [syncLiveStudioOnly]);
+
+  const handleTogglePropLive = useCallback(
+    (prop: PropItem) => {
+      const existing = activePropsRef.current.some((p) => p.id === prop.id);
+      const nextProps = existing
+        ? activePropsRef.current.filter((p) => p.id !== prop.id)
+        : [...activePropsRef.current, toActiveProp(prop, Date.now())];
+      syncLiveStudioOnly({ activeProps: nextProps });
+    },
+    [syncLiveStudioOnly],
+  );
+
+  const handleSavePropItem = useCallback(
+    (prop: PropItem) => {
+      const s = studioStateRef.current;
+      const exists = s.props.some((p) => p.id === prop.id);
+      const nextList = exists
+        ? s.props.map((p) => (p.id === prop.id ? prop : p))
+        : [...s.props, prop];
+      const nextActiveProps = activePropsRef.current.map((ap) => {
+        if (ap.id !== prop.id) return ap;
+        const autoClearSec = Math.max(0, Math.min(3600, Math.round(prop.autoClearSec || 0)));
+        return {
+          ...ap,
+          name: prop.name,
+          text: prop.text,
+          position: prop.position,
+          textColor: prop.textColor,
+          bgColor: prop.bgColor,
+          bgOpacity: prop.bgOpacity,
+          fontScale: prop.fontScale,
+          targetCategories: [...prop.targetCategories],
+          expiresAtMs: autoClearSec > 0 ? ap.shownAtMs + autoClearSec * 1000 : null,
+        };
+      });
+      commitStudioAndSync(
+        { ...s, props: nextList },
+        { immediate: true, props: nextActiveProps },
+      );
+      showToast(`Saved prop "${prop.name}".`, 'success');
+    },
+    [commitStudioAndSync, showToast],
+  );
+
+  const handleDeletePropItem = useCallback(
+    (propId: string) => {
+      const s = studioStateRef.current;
+      const nextList = s.props.filter((p) => p.id !== propId);
+      const nextActiveProps = activePropsRef.current.filter((p) => p.id !== propId);
+      commitStudioAndSync(
+        { ...s, props: nextList },
+        { immediate: true, props: nextActiveProps },
+      );
+      showToast('Prop deleted.', 'info');
+    },
+    [commitStudioAndSync, showToast],
+  );
+
+  const handleClearProps = useCallback(() => {
+    syncLiveStudioOnly({ activeProps: [] });
+  }, [syncLiveStudioOnly]);
+
+  const handleUpdateStageTimers = useCallback(
+    (next: StageTimer[]) => {
+      commitStudioAndSync({ ...studioStateRef.current, stageTimers: next });
+    },
+    [commitStudioAndSync],
+  );
+
+  const handleUpdateGeneralTimers = useCallback(
+    (next: StageTimer[]) => {
+      commitStudioAndSync({ ...studioStateRef.current, generalTimers: next });
+    },
+    [commitStudioAndSync],
+  );
+
+  const handleUpdateStageConfig = useCallback(
+    (next: StageDisplayConfig) => {
+      commitStudioAndSync(
+        { ...studioStateRef.current, stageConfig: next },
+        { immediate: false },
+      );
+    },
+    [commitStudioAndSync],
+  );
+
+  const handleFlashStage = useCallback(() => {
+    const s = studioStateRef.current;
+    const nextConfig: StageDisplayConfig = {
+      ...s.stageConfig,
+      flashNonce: (s.stageConfig.flashNonce || 0) + 1,
+    };
+    commitStudioAndSync({ ...s, stageConfig: nextConfig });
+  }, [commitStudioAndSync]);
+
+  const handleRunAction = useCallback(
+    (action: ActionItem) => {
+      const now = Date.now();
+      const result = executeActionSteps({
+        action,
+        studioState: studioStateRef.current,
+        activeMessages: activeMessagesRef.current,
+        activeProps: activePropsRef.current,
+        nowMs: now,
+      });
+      persistStudioState(result.nextStudio, true);
+      activeMessagesRef.current = result.nextActiveMessages;
+      activePropsRef.current = result.nextActiveProps;
+      setActiveMessages(result.nextActiveMessages);
+      setActiveProps(result.nextActiveProps);
+
+      const cur = liveStateRef.current;
+      void publishLive(
+        {
+          ...cur,
+          ...(result.clearLyrics
+            ? { activeSlideIndex: null, slide: null, nextSlide: null, cleared: true }
+            : {}),
+          ...(result.clearMedia ? { backgroundMedia: null } : {}),
+          updatedAt: now,
+        },
+        {
+          studio: result.nextStudio,
+          activeMessages: result.nextActiveMessages,
+          activeProps: result.nextActiveProps,
+        },
+      );
+      showToast(`Ran action "${action.name}".`, 'info');
+    },
+    [persistStudioState, publishLive, showToast],
+  );
+
+  const handleSaveAction = useCallback(
+    (action: ActionItem) => {
+      const s = studioStateRef.current;
+      const exists = s.actions.some((a) => a.id === action.id);
+      const nextActions = exists
+        ? s.actions.map((a) => (a.id === action.id ? action : a))
+        : [...s.actions, action];
+      commitStudioAndSync({ ...s, actions: nextActions });
+      showToast(`Saved action "${action.name}".`, 'success');
+    },
+    [commitStudioAndSync, showToast],
+  );
+
+  const handleDeleteAction = useCallback(
+    (actionId: string) => {
+      const s = studioStateRef.current;
+      const nextActions = s.actions.filter((a) => a.id !== actionId);
+      commitStudioAndSync({ ...s, actions: nextActions });
+      showToast('Action deleted.', 'info');
+    },
+    [commitStudioAndSync, showToast],
+  );
+
+  const handleSetTestPattern = useCallback(
+    (target: string | 'all', pattern: TestPatternType | null) => {
+      let nextPatterns: Record<string, TestPatternType>;
+      if (target === 'all') {
+        if (pattern === null) {
+          nextPatterns = {};
+        } else {
+          nextPatterns = {};
+          const outs = settings?.outputs || [];
+          for (const o of outs) {
+            nextPatterns[o.id] = pattern;
+          }
+        }
+      } else {
+        nextPatterns = { ...activeTestPatternsRef.current };
+        if (pattern === null) {
+          delete nextPatterns[target];
+        } else {
+          nextPatterns[target] = pattern;
+        }
+      }
+      syncLiveStudioOnly({ activeTestPatterns: nextPatterns });
+    },
+    [settings?.outputs, syncLiveStudioOnly],
+  );
+
   if (loading || !settings) {
     return (
       <div className="app-shell" style={{ alignItems: 'center', justifyContent: 'center' }}>
@@ -1660,8 +2234,13 @@ export const App: React.FC = () => {
     settings.outputs.find((o) => o.id === previewOutputId) || settings.outputs[0];
   const previewLanguages =
     previewOutput && previewOutput.languages.length > 0 ? previewOutput.languages : ['en'];
+  const stageOutput =
+    settings.outputs.find((o) => o.category === 'STAGE') || previewOutput;
+  const stageLanguages =
+    stageOutput && stageOutput.languages.length > 0 ? stageOutput.languages : ['en'];
   const primaryBibleSummary =
     bibles.find((b) => b.id === selectedTranslationId) || bibles[0] || null;
+  const activeLook = getActiveLook(studioState);
 
   return (
     <div className="app-shell">
@@ -1671,7 +2250,13 @@ export const App: React.FC = () => {
         hasLiveSlide={!liveState.cleared && liveState.slide !== null}
         ipadServerRunning={ipadStatus.running}
         ipadConnectedClients={ipadStatus.connectedClients}
+        looks={studioState.looks}
+        lookSlots={studioState.lookSlots}
+        activeLookId={studioState.activeLookId}
         onSelectWorkspace={setWorkspace}
+        onSelectLook={handleSelectLook}
+        onRecallLookSlot={handleRecallLookSlot}
+        onOpenLooksModal={() => setLooksModalOpen(true)}
         onNewSong={() => setSongEditorState({ mode: 'new', song: createEmptySong('en') })}
         onQuickImport={() =>
           setSongEditorState({ mode: 'quick-import', song: createEmptySong('en') })
@@ -1708,34 +2293,65 @@ export const App: React.FC = () => {
 
         <div className="center-column-with-media">
           <div className="center-workspace">
-            <LibrarySidebar
-              totalSongs={songs.length}
-              searchQuery={searchQuery}
-              searchResults={searchResults}
-              selectedSongId={selectedSong?.id ?? null}
-              activePlaylistId={activePlaylistId}
-              activePlaylistItemId={activePlaylistItemId}
-              playlists={playlists}
-              onSearchChange={setSearchQuery}
-              onWebSearch={(q) => void handleWebSearch(q)}
-              onSelectSong={(id) => {
-                setWorkspace('show');
-                void handleSelectSong(id);
-              }}
-              onEditSong={(id) => void handleEditSongById(id)}
-              onAddSongToPlaylist={(id) => void handleAddSongToActivePlaylist(id)}
-              onNewSong={() => setSongEditorState({ mode: 'new', song: createEmptySong('en') })}
-              onQuickImport={() =>
-                setSongEditorState({ mode: 'quick-import', song: createEmptySong('en') })
-              }
-              onSelectPlaylist={(id) => setActivePlaylistId(id)}
-              onManagePlaylists={() => setPlaylistModalOpen(true)}
-              onSelectPlaylistItem={(plId, item) => void handleSelectPlaylistItem(plId, item)}
-              onMovePlaylistItem={(plId, idx, dir) => void handleMovePlaylistItem(plId, idx, dir)}
-              onRemovePlaylistItem={(plId, itemId) => void handleRemovePlaylistItem(plId, itemId)}
-            />
+            {workspace !== 'messages' && workspace !== 'stage' && (
+              <LibrarySidebar
+                totalSongs={songs.length}
+                searchQuery={searchQuery}
+                searchResults={searchResults}
+                selectedSongId={selectedSong?.id ?? null}
+                activePlaylistId={activePlaylistId}
+                activePlaylistItemId={activePlaylistItemId}
+                playlists={playlists}
+                onSearchChange={setSearchQuery}
+                onWebSearch={(q) => void handleWebSearch(q)}
+                onSelectSong={(id) => {
+                  setWorkspace('show');
+                  void handleSelectSong(id);
+                }}
+                onEditSong={(id) => void handleEditSongById(id)}
+                onAddSongToPlaylist={(id) => void handleAddSongToActivePlaylist(id)}
+                onNewSong={() => setSongEditorState({ mode: 'new', song: createEmptySong('en') })}
+                onQuickImport={() =>
+                  setSongEditorState({ mode: 'quick-import', song: createEmptySong('en') })
+                }
+                onSelectPlaylist={(id) => setActivePlaylistId(id)}
+                onManagePlaylists={() => setPlaylistModalOpen(true)}
+                onSelectPlaylistItem={(plId, item) => void handleSelectPlaylistItem(plId, item)}
+                onMovePlaylistItem={(plId, idx, dir) => void handleMovePlaylistItem(plId, idx, dir)}
+                onRemovePlaylistItem={(plId, itemId) => void handleRemovePlaylistItem(plId, itemId)}
+              />
+            )}
 
-            {workspace === 'scripture' ? (
+            {workspace === 'messages' ? (
+              <MessagesView
+                messages={studioState.messages}
+                activeMessages={activeMessages}
+                customVariables={studioState.customVariables}
+                stageTimers={studioState.stageTimers}
+                generalTimers={studioState.generalTimers}
+                nowMs={nowMs}
+                onUpdateMessages={handleUpdateMessages}
+                onUpdateVariables={handleUpdateVariables}
+                onShowMessage={handleShowMessage}
+                onFlashMessage={handleFlashMessage}
+                onHideMessage={handleHideMessage}
+                onClearAllMessages={handleClearMessages}
+              />
+            ) : workspace === 'stage' ? (
+              <StageView
+                stageTimers={studioState.stageTimers}
+                generalTimers={studioState.generalTimers}
+                stageConfig={studioState.stageConfig}
+                liveState={liveState}
+                stageLanguages={stageLanguages}
+                allLanguages={settings.languages}
+                nowMs={nowMs}
+                onUpdateStageTimers={handleUpdateStageTimers}
+                onUpdateGeneralTimers={handleUpdateGeneralTimers}
+                onUpdateStageConfig={handleUpdateStageConfig}
+                onFlashStage={handleFlashStage}
+              />
+            ) : workspace === 'scripture' ? (
               <ScriptureView
                 primaryTranslation={primaryBibleSummary}
                 languages={settings.languages}
@@ -1846,6 +2462,17 @@ export const App: React.FC = () => {
           languages={settings.languages}
           templates={templates}
           liveState={liveState}
+          activeLook={activeLook}
+          activeMessages={activeMessages}
+          activeProps={activeProps}
+          stageConfig={studioState.stageConfig}
+          stageTimers={studioState.stageTimers}
+          generalTimers={studioState.generalTimers}
+          propsList={studioState.props}
+          customVariables={studioState.customVariables}
+          actions={studioState.actions}
+          activeTestPatterns={activeTestPatterns}
+          nowMs={nowMs}
           canPrevSlide={canPrevSlide}
           canNextSlide={canNextSlide}
           onSelectPreviewOutput={(id) => {
@@ -1856,9 +2483,29 @@ export const App: React.FC = () => {
           onOpenPreviewWindow={(id) => void handleOpenOutputWindow(id, true)}
           onClearLyrics={handleClearLyrics}
           onClearMedia={handleClearMedia}
+          onClearMessages={handleClearMessages}
+          onClearProps={handleClearProps}
           onClearEverything={handleClearEverything}
           onPrevSlide={handlePrevSlide}
           onNextSlide={handleNextSlide}
+          onUpdateStageTimers={handleUpdateStageTimers}
+          onUpdateGeneralTimers={handleUpdateGeneralTimers}
+          onTogglePropLive={handleTogglePropLive}
+          onSavePropItem={handleSavePropItem}
+          onDeletePropItem={handleDeletePropItem}
+          onRunAction={handleRunAction}
+          onNewAction={() =>
+            setActionEditorState({
+              isNew: true,
+              action: {
+                id: `act-${Date.now().toString(36)}`,
+                name: 'New Action',
+                color: '#F5A524',
+                steps: [],
+              },
+            })
+          }
+          onEditAction={(action) => setActionEditorState({ isNew: false, action })}
           onMediaEnded={handleMediaEnded}
         />
       </div>
@@ -1897,6 +2544,7 @@ export const App: React.FC = () => {
           onClose={() => setDisplayModalState({ open: false })}
           onRefreshDisplays={() => void handleRefreshDisplays()}
           onIdentifyScreens={() => void handleIdentifyScreens()}
+          onOpenTestPatterns={() => setTestPatternsModalOpen(true)}
           onUpdateOutputs={(outputs) => void handleSaveSettingsPatch({ outputs })}
           onOpenOutputWindow={(id, forcePreview) => void handleOpenOutputWindow(id, forcePreview)}
           onCloseOutputWindow={(id) => void handleCloseOutputWindow(id)}
@@ -1984,6 +2632,41 @@ export const App: React.FC = () => {
           />
         );
       })()}
+
+      {looksModalOpen && (
+        <LooksModal
+          looks={studioState.looks}
+          lookSlots={studioState.lookSlots}
+          activeLookId={studioState.activeLookId}
+          templates={templates}
+          onClose={() => setLooksModalOpen(false)}
+          onSaveLooks={handleSaveLooks}
+        />
+      )}
+
+      {testPatternsModalOpen && (
+        <TestPatternsModal
+          outputs={settings.outputs}
+          activeTestPatterns={activeTestPatterns}
+          onClose={() => setTestPatternsModalOpen(false)}
+          onSetTestPattern={handleSetTestPattern}
+        />
+      )}
+
+      {actionEditorState && (
+        <ActionEditorModal
+          action={actionEditorState.action}
+          looks={studioState.looks}
+          messages={studioState.messages}
+          propsList={studioState.props}
+          stageTimers={studioState.stageTimers}
+          generalTimers={studioState.generalTimers}
+          isNew={actionEditorState.isNew}
+          onClose={() => setActionEditorState(null)}
+          onSave={handleSaveAction}
+          onDelete={handleDeleteAction}
+        />
+      )}
 
       {toast && (
         <div className={`toast-bar ${toast.kind}`} role="status" aria-live="polite">

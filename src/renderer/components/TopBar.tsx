@@ -1,8 +1,22 @@
-import React from 'react';
-import { BookOpen, FilePlus2, LayoutTemplate, Monitor, Music2, Settings, Smartphone, Sparkles } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  BookOpen,
+  ChevronDown,
+  FilePlus2,
+  Layers,
+  LayoutTemplate,
+  MessageSquare,
+  Monitor,
+  Music2,
+  Settings,
+  Smartphone,
+  Sparkles,
+  Timer,
+} from 'lucide-react';
+import type { AudienceLook, LookSlots } from '@shared/looksActions';
 import { Logo } from './Logo';
 
-export type WorkspaceMode = 'show' | 'scripture';
+export type WorkspaceMode = 'show' | 'scripture' | 'messages' | 'stage';
 
 interface TopBarProps {
   workspace: WorkspaceMode;
@@ -10,7 +24,13 @@ interface TopBarProps {
   hasLiveSlide: boolean;
   ipadServerRunning: boolean;
   ipadConnectedClients: number;
+  looks: AudienceLook[];
+  lookSlots: LookSlots;
+  activeLookId: string;
   onSelectWorkspace: (mode: WorkspaceMode) => void;
+  onSelectLook: (lookId: string) => void;
+  onRecallLookSlot: (slotIndex: 0 | 1 | 2 | 3) => void;
+  onOpenLooksModal: () => void;
   onNewSong: () => void;
   onQuickImport: () => void;
   onOpenTemplates: () => void;
@@ -19,13 +39,21 @@ interface TopBarProps {
   onOpenSettings: () => void;
 }
 
+const SLOT_LETTERS = ['A', 'B', 'C', 'D'] as const;
+
 export const TopBar: React.FC<TopBarProps> = ({
   workspace,
   openOutputCount,
   hasLiveSlide,
   ipadServerRunning,
   ipadConnectedClients,
+  looks,
+  lookSlots,
+  activeLookId,
   onSelectWorkspace,
+  onSelectLook,
+  onRecallLookSlot,
+  onOpenLooksModal,
   onNewSong,
   onQuickImport,
   onOpenTemplates,
@@ -33,13 +61,29 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenDisplay,
   onOpenSettings,
 }) => {
+  const [looksMenuOpen, setLooksMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!looksMenuOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setLooksMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onDocClick);
+    return () => window.removeEventListener('mousedown', onDocClick);
+  }, [looksMenuOpen]);
+
+  const activeLook = looks.find((l) => l.id === activeLookId) || looks[0] || null;
+
   return (
     <header className="topbar">
       <div className="topbar-left">
         <div className="brand">
           <Logo size={26} />
           <span className="brand-name">ChurchDesk</span>
-          <span className="brand-badge">Phase 4</span>
+          <span className="brand-badge">Phase 5</span>
         </div>
 
         <button
@@ -64,12 +108,32 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         <button
           type="button"
+          className={`nav-pill ${workspace === 'messages' ? 'active' : ''}`}
+          onClick={() => onSelectWorkspace('messages')}
+          title="Live audience/stream/stage messages with clock & timer tokens"
+        >
+          <MessageSquare size={14} />
+          <span>Messages</span>
+        </button>
+
+        <button
+          type="button"
+          className={`nav-pill ${workspace === 'stage' ? 'active' : ''}`}
+          onClick={() => onSelectWorkspace('stage')}
+          title="Stage confidence monitor, agenda timers, general timers, and stage messages"
+        >
+          <Timer size={14} />
+          <span>Stage</span>
+        </button>
+
+        <button
+          type="button"
           className="nav-pill"
           onClick={onQuickImport}
           title="Paste raw lyrics and auto-split into editable sections"
         >
           <Sparkles size={14} />
-          <span>Quick Import</span>
+          <span>Import</span>
         </button>
 
         <button
@@ -94,13 +158,85 @@ export const TopBar: React.FC<TopBarProps> = ({
       </div>
 
       <div className="topbar-right">
+        {/* Compact Audience Looks dropdown + A-D quick buttons */}
+        <div className="cd-looks-cluster" ref={menuRef}>
+          <div style={{ position: 'relative' }}>
+            <button
+              type="button"
+              className="btn-secondary cd-looks-trigger"
+              onClick={() => setLooksMenuOpen((v) => !v)}
+              title="Switch active Audience Look"
+            >
+              <Layers size={13} />
+              <span>{activeLook ? activeLook.name : 'Looks'}</span>
+              <ChevronDown size={12} />
+            </button>
+
+            {looksMenuOpen && (
+              <div className="cd-looks-menu" role="menu">
+                {looks.map((look) => (
+                  <button
+                    key={look.id}
+                    type="button"
+                    role="menuitem"
+                    className={`cd-looks-menu-item ${look.id === activeLookId ? 'active' : ''}`}
+                    onClick={() => {
+                      onSelectLook(look.id);
+                      setLooksMenuOpen(false);
+                    }}
+                  >
+                    <span>{look.name}</span>
+                    {look.id === activeLookId && <span className="dot amber" />}
+                  </button>
+                ))}
+                <div className="cd-looks-menu-sep" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="cd-looks-menu-item edit"
+                  onClick={() => {
+                    setLooksMenuOpen(false);
+                    onOpenLooksModal();
+                  }}
+                >
+                  Edit Looks…
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="cd-look-slots" role="group" aria-label="Quick Look slots A to D">
+            {SLOT_LETTERS.map((letter, idx) => {
+              const slotLookId = lookSlots[idx];
+              const slotLook = slotLookId ? looks.find((l) => l.id === slotLookId) : null;
+              const isActive = Boolean(slotLookId && slotLookId === activeLookId);
+              return (
+                <button
+                  key={letter}
+                  type="button"
+                  className={`cd-look-slot-btn ${isActive ? 'active' : ''}`}
+                  disabled={!slotLook}
+                  title={
+                    slotLook
+                      ? `Slot ${letter}: ${slotLook.name}`
+                      : `Slot ${letter}: Unassigned (click Edit Looks…)`
+                  }
+                  onClick={() => onRecallLookSlot(idx as 0 | 1 | 2 | 3)}
+                >
+                  {letter}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         <div className="live-status-pill" title="Number of open projector or preview windows">
           <span className={`dot ${hasLiveSlide ? 'red' : openOutputCount > 0 ? 'green' : 'off'}`} />
           <span>
             {hasLiveSlide
               ? 'LIVE'
               : openOutputCount > 0
-                ? `${openOutputCount} Output${openOutputCount > 1 ? 's' : ''} Open`
+                ? `${openOutputCount} Open`
                 : 'Ready'}
           </span>
         </div>
@@ -114,7 +250,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           {ipadServerRunning && <span className="dot green" />}
           <Smartphone size={14} />
           <span>
-            iPad Chords{ipadServerRunning && ipadConnectedClients > 0 ? ` (${ipadConnectedClients})` : ''}
+            iPad{ipadServerRunning && ipadConnectedClients > 0 ? ` (${ipadConnectedClients})` : ''}
           </span>
         </button>
 
@@ -123,9 +259,8 @@ export const TopBar: React.FC<TopBarProps> = ({
           <span>Display</span>
         </button>
 
-        <button type="button" className="btn-secondary" onClick={onOpenSettings}>
+        <button type="button" className="btn-secondary" onClick={onOpenSettings} title="Settings">
           <Settings size={14} />
-          <span>Settings</span>
         </button>
       </div>
     </header>

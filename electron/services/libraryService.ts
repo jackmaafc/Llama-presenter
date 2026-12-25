@@ -31,6 +31,11 @@ import {
   validateTemplatesFile,
   type SlideTemplate,
 } from '../../src/shared/templates';
+import {
+  createDefaultStageStudioState,
+  validateStageStudioState,
+  type StageStudioState,
+} from '../../src/shared/looksActions';
 import { validateMediaLibraryData } from '../../src/shared/media';
 import type {
   AppSettings,
@@ -106,6 +111,10 @@ export class LibraryService {
     return resolveInsideRoot(this.libraryPath, 'templates.json');
   }
 
+  getStageStudioPath(): string {
+    return resolveInsideRoot(this.libraryPath, 'stage-studio.json');
+  }
+
   getLibraryPath(): string {
     return this.libraryPath;
   }
@@ -150,6 +159,7 @@ export class LibraryService {
     this.settings = this.loadOrCreateSettings();
     this.seedStarterSongsIfEmpty();
     this.seedStarterBiblesIfEmpty();
+    this.seedStageStudioIfMissing();
     this.loadOrRebuildSearchIndex();
 
     if (options?.createStartupBackup && this.settings.autoBackupEnabled) {
@@ -253,6 +263,16 @@ export class LibraryService {
       const target = resolveInsideRoot(biblesDir, assertSafeFilename(seed.filename, '.json'));
       writeFileAtomicSync(target, JSON.stringify(seed.data, null, 2));
     }
+    return true;
+  }
+
+  /** Seeds `stage-studio.json` ONLY if it does not exist yet on disk. Never overwrites existing user state. */
+  private seedStageStudioIfMissing(): boolean {
+    const studioPath = this.getStageStudioPath();
+    if (fs.existsSync(studioPath)) {
+      return false;
+    }
+    writeFileAtomicSync(studioPath, JSON.stringify(createDefaultStageStudioState(), null, 2));
     return true;
   }
 
@@ -631,6 +651,28 @@ export class LibraryService {
     await this.maybeAutoBackup();
   }
 
+  // ---- Stage Studio: Timers, Messages, Props, Looks, Actions (Phase 5) ----
+
+  getStageStudio(): StageStudioState {
+    const filePath = this.getStageStudioPath();
+    if (!fs.existsSync(filePath)) {
+      return createDefaultStageStudioState();
+    }
+    try {
+      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as unknown;
+      return validateStageStudioState(parsed);
+    } catch {
+      return createDefaultStageStudioState();
+    }
+  }
+
+  async saveStageStudio(input: unknown): Promise<StageStudioState> {
+    const validated = validateStageStudioState(input);
+    writeFileAtomicSync(this.getStageStudioPath(), JSON.stringify(validated, null, 2));
+    await this.maybeAutoBackup();
+    return validated;
+  }
+
   // ---- Backups & ZIP Export/Import ----
 
   private collectArchiveFiles(options?: { stripPinHash?: boolean }): Array<{ path: string; content: string }> {
@@ -691,6 +733,14 @@ export class LibraryService {
       files.push({
         path: 'media-library.json',
         content: fs.readFileSync(mediaCatalogPath, 'utf8'),
+      });
+    }
+
+    const stageStudioPath = this.getStageStudioPath();
+    if (fs.existsSync(stageStudioPath)) {
+      files.push({
+        path: 'stage-studio.json',
+        content: fs.readFileSync(stageStudioPath, 'utf8'),
       });
     }
 
@@ -823,6 +873,7 @@ export class LibraryService {
     let biblesImported = 0;
     let templatesImported = 0;
     let mediaCatalogRestored = false;
+    let stageStudioRestored = false;
     let settingsRestored = false;
     const warnings = [...validated.warnings];
 
@@ -879,6 +930,33 @@ export class LibraryService {
         } catch {
           warnings.push('Skipped invalid media-library.json inside archive.');
         }
+      } else if (file.path === 'stage-studio.json') {
+        try {
+          const parsedStudio = JSON.parse(file.content) as unknown;
+          if (typeof parsedStudio !== 'object' || parsedStudio === null || Array.isArray(parsedStudio)) {
+            throw new Error('stage-studio.json must be an object');
+          }
+          const rec = parsedStudio as Record<string, unknown>;
+          if (
+            rec.schemaVersion !== 1 ||
+            !Array.isArray(rec.stageTimers) ||
+            !Array.isArray(rec.generalTimers) ||
+            !Array.isArray(rec.looks) ||
+            !Array.isArray(rec.messages) ||
+            !Array.isArray(rec.props) ||
+            !Array.isArray(rec.actions)
+          ) {
+            throw new Error('stage-studio.json failed strict structural validation');
+          }
+          const validatedStudio = validateStageStudioState(parsedStudio);
+          writeFileAtomicSync(
+            this.getStageStudioPath(),
+            JSON.stringify(validatedStudio, null, 2),
+          );
+          stageStudioRestored = true;
+        } catch {
+          warnings.push('Skipped invalid stage-studio.json inside archive.');
+        }
       } else if (file.path === 'settings.json') {
         try {
           const parsed = JSON.parse(file.content) as unknown;
@@ -912,6 +990,7 @@ export class LibraryService {
       biblesImported,
       templatesImported,
       mediaCatalogRestored,
+      stageStudioRestored,
       settingsRestored,
       safetyBackupFile: safety.filename,
       warnings,
@@ -952,6 +1031,7 @@ export class LibraryService {
       bibles: this.listBibles(),
       templates: this.listTemplates(),
       mediaLibrary: this.mediaService.getLibrary(),
+      stageStudio: this.getStageStudio(),
     };
   }
 }

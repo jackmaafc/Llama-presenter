@@ -55,7 +55,8 @@ export function isAllowedLibraryZipPath(normalizedPath: string): boolean {
   if (
     normalizedPath === 'settings.json' ||
     normalizedPath === 'templates.json' ||
-    normalizedPath === 'media-library.json'
+    normalizedPath === 'media-library.json' ||
+    normalizedPath === 'stage-studio.json'
   ) {
     return true;
   }

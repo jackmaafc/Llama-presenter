@@ -268,6 +268,7 @@ export class IpadServer {
     cleared: true,
     updatedAt: Date.now(),
   };
+  private lastBroadcastSignature: string | null = null;
 
   constructor(options: IpadServerOptions) {
     this.opts = options;
@@ -406,7 +407,7 @@ export class IpadServer {
         : slide?.lyricsByLang
       : undefined;
 
-    this.liveState = {
+    const nextState: IpadLiveState = {
       songId: state.songId ?? null,
       songTitle: state.songTitle || '',
       playlistId: state.playlistId ?? null,
@@ -420,6 +421,25 @@ export class IpadServer {
       updatedAt: Date.now(),
     };
 
+    const nextSignature = JSON.stringify({
+      songId: nextState.songId,
+      songTitle: nextState.songTitle,
+      playlistId: nextState.playlistId,
+      playlistItemId: nextState.playlistItemId,
+      activeSlideIndex: nextState.activeSlideIndex,
+      sectionId: nextState.sectionId,
+      totalSlides: nextState.totalSlides,
+      cleared: nextState.cleared,
+      reference: nextState.reference ?? null,
+      lyricsByLang: nextState.lyricsByLang ?? null,
+    });
+
+    this.liveState = nextState;
+
+    if (nextSignature === this.lastBroadcastSignature) {
+      return;
+    }
+    this.lastBroadcastSignature = nextSignature;
     this.sendSseEvent('state', this.liveState);
   }
 

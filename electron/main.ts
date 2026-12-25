@@ -32,6 +32,7 @@ import {
   validateQueryString,
   validateSettingsPatch,
   validateSongInput,
+  validateStageStudioInput,
   validateTemplateInput,
 } from './services/ipcValidation';
 import { LibraryService } from './services/libraryService';
@@ -649,6 +650,17 @@ function registerIpcHandlers(): void {
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('media:ended', { itemId, revision });
       }
+    }),
+  );
+
+  // ---- Stage Studio (Phase 5) ----
+
+  ipcMain.handle('studio:get', () => wrapIpc(() => libraryService!.getStageStudio()));
+
+  ipcMain.handle('studio:save', (_event, rawStudio: unknown) =>
+    wrapIpc(async () => {
+      const validated = validateStageStudioInput(rawStudio);
+      return libraryService!.saveStageStudio(validated);
     }),
   );
 

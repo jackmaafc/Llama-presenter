@@ -307,3 +307,407 @@ body.projector-body,
   font-size: min(2.2vw, 20px);
   color: #b9b1a0;
 }
+
+/* ===== Phase 5: Shared SlideTextView classes for Stage NEXT SLIDE preview ===== */
+.slide-text-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+
+.slide-lang-block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.slide-lang-block.secondary {
+  opacity: 0.9;
+}
+
+.slide-lyric-line {
+  line-height: 1.32;
+  word-break: break-word;
+}
+
+.chord-line-segments {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: center;
+  row-gap: 4px;
+}
+
+.chord-line-segments.left {
+  justify-content: flex-start;
+}
+
+.chord-line-segments.right {
+  justify-content: flex-end;
+}
+
+.chord-seg {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  white-space: pre;
+}
+
+.chord-label {
+  font-size: 0.72em;
+  font-weight: 700;
+  color: #fcdf50;
+  line-height: 1.1;
+  min-height: 1.1em;
+  padding-right: 4px;
+}
+
+.slide-scripture-ref {
+  margin-top: 4px;
+  font-size: 0.72em;
+  font-weight: 600;
+  color: #fcdf50;
+  opacity: 0.92;
+}
+
+/* ===== Phase 5: Stage Monitor Canvas ===== */
+.cd-flash-ring,
+.cd-stage-monitor.is-flashing {
+  box-shadow: inset 0 0 0 12px #f5a524, inset 0 0 72px rgba(245, 165, 36, 0.72);
+}
+
+.cd-stage-monitor {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 24px;
+  box-sizing: border-box;
+  background: #121215;
+  color: #fdf7e8;
+  overflow: hidden;
+}
+
+.cd-stage-monitor.compact {
+  gap: 6px;
+  padding: 8px;
+}
+
+.cd-stage-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  border: 1px solid #363636;
+  background: #1e1e23;
+  padding: 16px 20px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.cd-stage-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: #9e9687;
+  margin-bottom: 10px;
+  flex-shrink: 0;
+}
+
+.cd-stage-card-body {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.cd-stage-current {
+  flex: 1.3;
+}
+
+.cd-stage-bottom-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1.25fr 1fr;
+  gap: 20px;
+}
+
+.cd-stage-next {
+  min-height: 0;
+}
+
+.cd-stage-side-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+}
+
+.cd-stage-metrics {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  flex: 0 0 auto;
+}
+
+.cd-stage-metric-col {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.cd-stage-clock-val,
+.cd-stage-agenda-val {
+  font-size: clamp(28px, 3.6vw, 54px);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.05;
+  color: #fdf7e8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cd-stage-message-card {
+  flex: 1;
+  min-height: 0;
+}
+
+.cd-stage-msg-text {
+  font-size: clamp(20px, 2.4vw, 36px);
+  line-height: 1.3;
+  word-break: break-word;
+}
+
+.cd-stage-label-chip {
+  font-size: 12px;
+  font-weight: 700;
+  padding: 2px 10px;
+  border-radius: 6px;
+  background: rgba(252, 223, 80, 0.16);
+  color: #fcdf50;
+}
+
+.cd-stage-empty {
+  font-size: clamp(16px, 1.8vw, 24px);
+  color: #7f7a70;
+  font-style: italic;
+}
+
+.cd-stage-fullscreen-msg {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 40px;
+  word-break: break-word;
+}
+
+.cd-stage-corner-clock {
+  position: absolute;
+  bottom: 20px;
+  right: 28px;
+  font-size: clamp(20px, 2.5vw, 36px);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #b9b1a0;
+}
+
+.cd-stage-timer-mode {
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 16px;
+}
+
+.cd-stage-timer-label {
+  font-size: clamp(22px, 3vw, 44px);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #b9b1a0;
+}
+
+.cd-stage-timer-huge {
+  font-size: clamp(96px, 18vw, 260px);
+  font-weight: 800;
+  line-height: 0.95;
+  font-variant-numeric: tabular-nums;
+}
+
+.cd-stage-timer-sub {
+  font-size: clamp(18px, 2.4vw, 34px);
+  color: #9e9687;
+}
+
+.cd-stage-msg-bar {
+  margin-top: 12px;
+  padding: 12px 28px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: clamp(22px, 2.6vw, 40px);
+  max-width: 86vw;
+}
+
+/* ===== Phase 5: Messages & Props Overlays ===== */
+.cd-overlays-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.cd-prop-pill {
+  position: absolute;
+  border-radius: 10px;
+  font-weight: 700;
+  line-height: 1.25;
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.52);
+  max-width: 80vw;
+  word-break: break-word;
+}
+
+.cd-prop-pill.is-bar {
+  max-width: 100vw;
+}
+
+.cd-message-banner {
+  position: absolute;
+  border-radius: 12px;
+  font-weight: 700;
+  line-height: 1.3;
+  text-align: center;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.6);
+  word-break: break-word;
+}
+
+/* ===== Phase 5: Display Test Patterns ===== */
+.cd-test-pattern {
+  position: absolute;
+  inset: 0;
+  z-index: 9;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.cd-tp-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.cd-tp-bars {
+  display: flex;
+  flex-direction: column;
+}
+
+.cd-tp-bars-top {
+  flex: 6.5;
+  display: flex;
+}
+
+.cd-tp-bars-mid {
+  flex: 1;
+  display: flex;
+}
+
+.cd-tp-bars-bot {
+  flex: 2.5;
+  display: flex;
+}
+
+.cd-tp-gradients {
+  display: flex;
+  flex-direction: column;
+}
+
+.cd-tp-checkerboard {
+  background-color: #111111;
+  background-image: conic-gradient(
+    #ffffff 90deg,
+    #111111 90deg 180deg,
+    #ffffff 180deg 270deg,
+    #111111 270deg
+  );
+}
+
+.cd-tp-corner-badge {
+  position: absolute;
+  top: 24px;
+  left: 24px;
+  padding: 8px 16px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.68);
+  color: #fdf7e8;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.cd-tp-center-badge {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  padding: 18px 34px;
+  border-radius: 12px;
+  background: rgba(25, 24, 24, 0.9);
+  border: 3px solid #fcdf50;
+  text-align: center;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.65);
+}
+
+.cd-tp-center-badge.compact {
+  padding: 4px 10px;
+  border-width: 1px;
+  border-radius: 5px;
+}
+
+.cd-tp-center-title {
+  font-size: clamp(28px, 4vw, 54px);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #fcdf50;
+}
+
+.cd-tp-center-sub {
+  font-size: clamp(13px, 1.4vw, 20px);
+  font-weight: 600;
+  color: #fdf7e8;
+  margin-top: 4px;
+}
+
+.cd-tp-radar-sweep {
+  transform-box: view-box;
+  transform-origin: 500px 500px;
+  animation: cd-radar-spin 3.2s linear infinite;
+}
+
+@keyframes cd-radar-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cd-tp-radar-sweep {
+    animation: none !important;
+  }
+}

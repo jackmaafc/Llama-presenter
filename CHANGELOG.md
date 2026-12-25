@@ -1,0 +1,89 @@
+# Changelog
+
+All notable releases of **ChurchDesk** are documented in this file.
+
+---
+
+## [v0.5.0] — Phase 5: Stage Display, Timers, Messages, Props, Audience Looks, Actions & Test Patterns
+
+### Added
+- **Stage Display (`Stage` workspace & `STAGE` output):**
+  - Confidence monitor displaying **Current Slide** (with optional chords via **Show Chords on Stage**), **Next Slide** (for both songs and Scripture), live **Clock**, active **Agenda** timer, and private **Stage Message**.
+  - Top bar modes: **Timer on Stage** (full-screen timer), **Mirror to Stage** (mirrors Audience output), **Clear Timer**, and **Flash** (amber alert ring).
+  - Quick Stage Message bar with **White / Green / Red** text color swatches, **Bold**, **AA** (uppercase), **Full Screen** toggle, **Show / Hide**, and **Flash**.
+- **Timers (`Stage` workspace & `Timers` dock tab):**
+  - **Stage (Agenda) Timers** (starter timers: *Welcome*, *Worship Set*, *Sermon*, *Closing*) supporting speaker, notes, single-active-timer enforcement, `Auto` handoff at `00:00`, up/down reordering, `-1m` / `Prev` / `Start-Pause` / `Next` / `+1m` / `Reset`, `LEFT` / `NOW` / `ENDS` readouts, and red `-MM:SS` overtime display.
+  - **General Timers** (starter timers: *Pre-Service*, *Offering*) running independently in parallel with `Start/Pause`, `-1m`, `+1m`, and `Reset`.
+- **Messages (`Messages` workspace):**
+  - Saved reusable messages (starters: *Welcome*, *Service Starting*) with custom `{{Name}}` variables (starters: `{{ChurchName}}`, `{{WifiName}}`) and insert-at-cursor plain-text chips (`{{clock}}`, `{{clock12}}`, `{{clock24}}`, `{{agenda:any}}`, `{{agenda:<name>}}`, `{{timer:<name>}}`).
+  - Position (`Top`, `Center`, `Bottom`), Auto-Dismiss (`Manual`, `5s`–`60s`), colors/opacity/scale, target categories (`AUDIENCE`, `STREAM`, `STAGE`), **Show**, **Flash**, **Hide**, and **Clear Active**.
+- **Props (`Props` dock tab):**
+  - Persistent overlays above slides and media (starters: *Welcome Banner*, *Live Clock Bug*) with positioning (`Top Left`, `Top Right`, `Bottom Left`, `Bottom Right`, `Center`, `Bottom Bar`), token interpolation, colors/opacity, `Auto-Clear` timers, target categories, live toggle, and inline editor.
+- **Audience Looks & A–D Quick Buttons (Top Bar & `LooksModal`):**
+  - Starter Looks mapped to **A–D** quick-access buttons: **A** `Default`, **B** `Words only`, **C** `Media only`, **D** `Stage Focus`.
+  - Custom Looks editor with layer toggles (`Media`, `Lyrics`, `Messages`, `Props`, `Chords`), optional template override, and A–D slot assignment.
+- **Actions (`Actions` dock tab & `ActionEditorModal`):**
+  - Colored one-click macro buttons chaining up to 12 step types (`apply-look`, `show-message`, `clear-messages`, `show-prop`, `clear-props`, `start-agenda-timer`, `start-general-timer`, `clear-stage-timer`, `set-stage-mode`, `clear-lyrics`, `clear-media`, `clear-all`), seeded with *Clear Everything* and *Pre-Service Welcome*.
+- **Display Test Patterns (`Display` → `Test Patterns…`):**
+  - 11 built-in calibration patterns (`Blend Grid`, `Color Bars`, `Gradients`, `Solid White`, `Solid Black`, `Solid Red`, `Solid Green`, `Solid Blue`, `Checkerboard`, `Focus Chart`, `Radar Sweep`) with output ID badges, assignable per output or across `All Outputs`.
+- **Right Output Rail Integrations:**
+  - Updated vertical **Clear strip** (`Lyric`, `Media`, `Msg`, `Props`, `Open`/`Focus`, `Clear`) and 4-tab bottom dock (`Live`, `Timers`, `Props`, `Actions`).
+- **Persistence & iPad Compatibility:**
+  - Atomic persistence in `<library>/stage-studio.json` with strict validation, automatic fresh-library seeding, and inclusion in rolling backups and ZIP export/import.
+  - Optimized iPad Chord View SSE broadcasts so 1-second timer ticks do not cause unnecessary DOM re-renders on connected iPads, and ensured Scripture `songId: null` states work cleanly with Sync toggle / Back to Live.
+
+---
+
+## [v0.4.0] — Phase 4: Slide Templates, Media Library & Transitions
+
+### Added
+- **Slide Templates (`Templates` editor):**
+  - 5 built-in templates (`Classic Dark`, `Sanctuary Gold`, `Clean Lower Band`, `High-Contrast Bold`, `Calm Editorial`) plus custom template creation/duplication.
+  - Inspector controls for font family, scale, weight, text case, line height, letter spacing, primary/secondary/reference colors, alignment, safe-area padding, outline, shadow, translucent background plate, and **Stacked / Separate** bilingual layouts with 1- or 2-language live preview.
+- **Media Tray & Media Inspector:**
+  - Collapsible bottom `Media` tray with built-in dark studio gradients, local image/video import into `<library>/media/` via custom `cdmedia://` protocol, smart bins (`All Media`, `Gradients`, `Images`, `Videos`), custom Media Playlists, card size slider, and `Clean Up Unlinked Media`.
+  - **Media Inspector** modal for scaling (`Cover`, `Contain`, `Fill`, `Blur`), playback behavior (`Loop`, `Stop`, `Next`), volume/mute, playback rate, trim start/end, and cue bookmarks.
+- **Transitions System:**
+  - 9 presets (`Cut`, `Fade`, `Fade Through Black`, `Slide Left`, `Slide Right`, `Slide Up`, `Slide Down`, `Zoom`, `Dissolve`) with duration (`100–2000 ms`), easing, saved Favorites, independent Lyric vs Media defaults, and per-song overrides.
+
+---
+
+## [v0.3.0] — Phase 3: Bible Search, Multi-Language Scripture & Licence-Checked Import
+
+### Added
+- **Scripture Workspace (`Scripture` tab):**
+  - Fast reference lookup (e.g., `John 3:16`, `Romans 2:11-15`), **Browse (`Ctrl+F` / `Cmd+F`)** book/chapter/verse picker, and keyword search.
+  - Collapsible passage cards with adjacent-verse adding, **Join with next verse**, **Split**, **Remove**, and **Add to Playlist**.
+- **Multi-Language Synchronization:**
+  - Linked multi-language verse rendering controlled per output (`Audience`, `Stream`, `Stage`) from the left rail.
+- **Bible Importer & Starter Sample:**
+  - Seeded public-domain KJV starter sample in `<library>/bibles/`.
+  - Licence-checked importer supporting **Zefania XML**, **OSIS XML**, **Beblia XML**, **OpenSong XML**, **USX / USFM**, and **ChurchDesk JSON**.
+
+---
+
+## [v0.2.0] — Phase 2: iPad Chord View (Option C Offline Mode)
+
+### Added
+- **Local Wi-Fi Server & Security:**
+  - Built-in read-only HTTP + Server-Sent Events (SSE) server with LAN IP detection, scannable **QR code**, random-salt `scrypt` hashed 4–8 digit **PIN**, per-IP rate limiting, and strict security headers.
+- **iPad Safari Web App (`electron/web/`):**
+  - **Sync ON** (follows live slide/section automatically) and **Sync OFF** (free song browsing with one-tap **Back to Live**).
+  - Per-iPad local transpose (`-12..+12`), text size, show/hide chords, and language selector saved in browser storage without altering desktop `.cho` files.
+  - Installable Home Screen PWA + Service Worker caching + Wi-Fi drop auto-reconnect.
+- **Option C Emergency Exports:**
+  - One-tap **Printable Chord PDF** export and self-contained **Offline HTML Songbook** export (full Tamil, Malayalam, and Hindi script fidelity with zero external URLs).
+
+---
+
+## [v0.1.0] — Phase 1: Core Desktop Presenter
+
+### Added
+- **Cross-Platform Electron + React + TypeScript Foundation:**
+  - Dark studio 4-zone console (`Show`, `Library & Playlists`, `Left Rail`, `Right Output Rail`) for **Windows** and **Mac**.
+  - English-only default output configuration (`Audience`, `Stream`, `Stage`) with optional per-output language toggles and bundled offline **Noto Sans** fonts for **English, Tamil, Malayalam, and Hindi**.
+- **ChordPro `.cho` Library & Search:**
+  - Human-readable UTF-8 `.cho` storage with fixed section IDs (`v1`, `c1`, etc.), linked translations, 4 seeded public-domain multilingual hymns, 19 default section groups, song arrangement order, private notes, and **Quick Import** auto-splitter.
+  - Rebuildable search index (`cache/search-index.json`) plus safe browser **Web Search** fallback.
+- **Playlists, 4+ Displays & Backups:**
+  - Playlist creation and service running orders, **Display Output Manager** for 4+ physical screens or resizable preview windows with **Identify Screens**, rolling `.zip` backups, and full library ZIP export/import with atomic file writes.

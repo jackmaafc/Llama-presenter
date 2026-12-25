@@ -14,6 +14,7 @@ import type {
   MediaLibraryData,
   MediaPlaylist,
 } from '../src/shared/media';
+import type { StageStudioState } from '../src/shared/looksActions';
 import type { SlideTemplate } from '../src/shared/templates';
 import type {
   AppSettings,
@@ -85,6 +86,10 @@ export interface ChurchDeskApi {
   cleanUpUnlinkedMedia(extraReferencedFilenames?: string[]): Promise<OperationResult<{ removedCount: number; removedFiles: string[]; freedBytes: number }>>;
   openMediaFolder(): Promise<OperationResult<void>>;
   notifyMediaEnded(itemId: string, revision: number): Promise<OperationResult<void>>;
+
+  // Stage Studio (Phase 5: timers, messages, props, looks, actions)
+  getStageStudio(): Promise<OperationResult<StageStudioState>>;
+  saveStageStudio(state: StageStudioState): Promise<OperationResult<StageStudioState>>;
 
   // Displays & Live Output
   getDisplays(): Promise<OperationResult<DisplayInfo[]>>;
@@ -168,6 +173,9 @@ const api: ChurchDeskApi = {
   cleanUpUnlinkedMedia: (extraReferencedFilenames) => ipcRenderer.invoke('media:cleanupUnlinked', extraReferencedFilenames),
   openMediaFolder: () => ipcRenderer.invoke('media:openFolder'),
   notifyMediaEnded: (itemId, revision) => ipcRenderer.invoke('media:ended', { itemId, revision }),
+
+  getStageStudio: () => ipcRenderer.invoke('studio:get'),
+  saveStageStudio: (state) => ipcRenderer.invoke('studio:save', state),
 
   getDisplays: () => ipcRenderer.invoke('display:list'),
   getOpenOutputs: () => ipcRenderer.invoke('display:open-ids'),

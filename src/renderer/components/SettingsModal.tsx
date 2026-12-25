@@ -454,10 +454,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div className="card-box" style={{ gap: 12 }}>
               <h3 style={{ margin: 0, fontSize: 18 }}>ChurchDesk v{APP_VERSION}</h3>
               <p style={{ margin: 0, color: 'var(--text-secondary)', lineHeight: 1.6 }}>
-                A personal, local-first church presentation desktop app built for Windows and Mac.
-                Phase 1 includes readable ChordPro UTF-8 song storage, linked Tamil/Malayalam/Hindi translations,
-                rebuildable search index, quick-import auto-splitter with manual editing, service playlists,
-                automatic rolling backups, safe ZIP export/import, and multi-screen (4+) projector output.
+                A personal, offline-first church presentation desktop app built for Windows and Mac.
+                ChurchDesk v{APP_VERSION} (Phases 1–5) includes readable ChordPro UTF-8 song storage,
+                multilingual Tamil/Malayalam/Hindi translations, rebuildable search, service playlists,
+                local Wi-Fi iPad Chord View with offline songbooks, Scripture lookup &amp; Bible import,
+                slide templates, transitions &amp; background media, Stage confidence monitor &amp; timers,
+                live Messages, Props, Audience Looks A–D, Actions macros, Display Test Patterns,
+                rolling backups, safe ZIP export/import, and 4+ screen output support.
               </p>
               <div
                 style={{

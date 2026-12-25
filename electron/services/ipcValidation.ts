@@ -2,6 +2,11 @@ import { normalizeBibleBookCode, type BibleImportRequest, type BibleLicenceType,
 import { normalizeSectionType, sanitizeLangCode, sanitizeSectionId, slugifySongId } from '../../src/shared/chordpro';
 import { DEFAULT_IPAD_PORT } from '../../src/shared/defaults';
 import {
+  validateLiveStudioSnapshot,
+  validateStageStudioState,
+  type StageStudioState,
+} from '../../src/shared/looksActions';
+import {
   isSafeCdmediaUrl,
   isSafeGradientCss,
   validateMediaPlayback,
@@ -444,6 +449,28 @@ function validateBackgroundMediaState(raw: unknown): MediaBackgroundState | null
   };
 }
 
+function validateSongSlideInput(raw: unknown): LiveState['slide'] {
+  if (!isRecord(raw)) return null;
+  const lyricsByLang: Record<string, string> = {};
+  if (isRecord(raw.lyricsByLang)) {
+    for (const [k, v] of Object.entries(raw.lyricsByLang)) {
+      lyricsByLang[sanitizeLangCode(k)] = asString(v, 20000, '');
+    }
+  }
+  const slide: NonNullable<LiveState['slide']> = {
+    slideKey: asString(raw.slideKey, 100, '0:v1'),
+    index: asNumber(raw.index, 0, 500, 0),
+    sectionId: sanitizeSectionId(asString(raw.sectionId, 40, 'v1')),
+    type: normalizeSectionType(asString(raw.type, 32, 'verse')),
+    label: asString(raw.label, 80, ''),
+    lyricsByLang,
+  };
+  if (typeof raw.reference === 'string' && raw.reference.trim()) {
+    slide.reference = raw.reference.trim().slice(0, 160);
+  }
+  return slide;
+}
+
 export function validateLiveStateInput(value: unknown): LiveState {
   if (!isRecord(value)) {
     throw new Error('Live state must be an object.');
@@ -455,26 +482,8 @@ export function validateLiveStateInput(value: unknown): LiveState {
       ? value.activeSlideIndex
       : null;
 
-  let slide: LiveState['slide'] = null;
-  if (!cleared && isRecord(value.slide)) {
-    const lyricsByLang: Record<string, string> = {};
-    if (isRecord(value.slide.lyricsByLang)) {
-      for (const [k, v] of Object.entries(value.slide.lyricsByLang)) {
-        lyricsByLang[sanitizeLangCode(k)] = asString(v, 20000, '');
-      }
-    }
-    slide = {
-      slideKey: asString(value.slide.slideKey, 100, '0:v1'),
-      index: asNumber(value.slide.index, 0, 500, 0),
-      sectionId: sanitizeSectionId(asString(value.slide.sectionId, 40, 'v1')),
-      type: normalizeSectionType(asString(value.slide.type, 32, 'verse')),
-      label: asString(value.slide.label, 80, ''),
-      lyricsByLang,
-    };
-    if (typeof value.slide.reference === 'string' && value.slide.reference.trim()) {
-      slide.reference = value.slide.reference.trim().slice(0, 160);
-    }
-  }
+  const slide = !cleared ? validateSongSlideInput(value.slide) : null;
+  const nextSlide = !cleared && value.nextSlide ? validateSongSlideInput(value.nextSlide) : null;
 
   const backgroundMedia = validateBackgroundMediaState(value.backgroundMedia);
   const lyricTransition =
@@ -485,6 +494,7 @@ export function validateLiveStateInput(value: unknown): LiveState {
     typeof value.songTemplateId === 'string' && value.songTemplateId.trim()
       ? value.songTemplateId.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 60)
       : null;
+  const studio = validateLiveStudioSnapshot(value.studio);
 
   return {
     songId,
@@ -494,13 +504,22 @@ export function validateLiveStateInput(value: unknown): LiveState {
     activeSlideIndex: cleared ? null : activeSlideIndex,
     totalSlides: asNumber(value.totalSlides, 0, 500, 0),
     slide: cleared ? null : slide,
+    nextSlide: cleared ? null : nextSlide,
     cleared,
     backgroundMedia,
     ...(lyricTransition ? { lyricTransition } : {}),
     ...(mediaTransition ? { mediaTransition } : {}),
     songTemplateId,
+    ...(studio ? { studio } : {}),
     updatedAt: Date.now(),
   };
+}
+
+export function validateStageStudioInput(value: unknown): StageStudioState {
+  if (!isRecord(value)) {
+    throw new Error('Stage studio state must be an object.');
+  }
+  return validateStageStudioState(value);
 }
 
 export function validateTemplateInput(value: unknown): SlideTemplate {

@@ -460,4 +460,225 @@ describe('iPad Chord View HTTP/SSE Server', () => {
     expect(nullIdState.reference).toBe('Psalm 23:1 (KJV)');
     expect(nullIdState.lyricsByLang).toEqual({ en: 'The LORD is my shepherd.' });
   });
+
+  it('excludes Phase 5 studio/nextSlide payloads from iPad state and deduplicates identical timer-tick SSE broadcasts', async () => {
+    const { server: srv } = startTestServer(null);
+    const status = await srv.start({ host: '127.0.0.1', port: 0 });
+
+    const studioBase = {
+      activeLook: {
+        id: 'look-default',
+        name: 'Default',
+        showMedia: true,
+        showLyrics: true,
+        showMessages: true,
+        showProps: true,
+        showChords: false,
+        templateId: null,
+        builtIn: true,
+      },
+      activeMessages: [],
+      activeProps: [],
+      stageConfig: {
+        mode: 'normal' as const,
+        quickMessage: {
+          text: 'Private stage cue',
+          color: 'white' as const,
+          bold: true,
+          uppercase: false,
+          fullScreen: false,
+          visible: true,
+        },
+        showChordsOnStage: true,
+        flashNonce: 1,
+      },
+      stageTimers: [
+        {
+          id: 'ag-welcome',
+          name: 'Welcome',
+          speaker: 'Host',
+          notes: '',
+          durationSec: 300,
+          autoAdvance: false,
+          remainingSec: 250,
+          status: 'running' as const,
+          endTargetMs: Date.now() + 250_000,
+        },
+      ],
+      generalTimers: [],
+      customVariables: { WifiPasswordSecret: 'hidden' },
+      activeTestPatterns: {},
+    };
+
+    const stateEvents: Array<Record<string, unknown>> = [];
+    await new Promise<void>((resolve, reject) => {
+      const req = http.get(
+        { hostname: '127.0.0.1', port: status.port, path: '/api/stream' },
+        (res) => {
+          expect(res.statusCode).toBe(200);
+          let buf = '';
+          let sentInitial = false;
+
+          res.on('data', (chunk: Buffer) => {
+            buf += chunk.toString('utf8');
+            const frames = buf.split('\n\n');
+            buf = frames.pop() || '';
+            for (const frame of frames) {
+              const dataLine = frame
+                .split('\n')
+                .find((l) => l.startsWith('data: '));
+              if (!dataLine) continue;
+              const parsed = JSON.parse(dataLine.slice(6)) as Record<string, unknown>;
+              stateEvents.push(parsed);
+            }
+
+            if (!sentInitial && stateEvents.length >= 1) {
+              sentInitial = true;
+              // 1) Initial live slide with Phase 5 studio + nextSlide
+              srv.broadcastLiveState({
+                songId: 'amazing-grace',
+                songTitle: 'Amazing Grace',
+                playlistId: 'sunday-morning',
+                playlistItemId: 'item-0',
+                activeSlideIndex: 0,
+                totalSlides: 4,
+                slide: {
+                  slideKey: '0:v1',
+                  index: 0,
+                  sectionId: 'v1',
+                  type: 'verse',
+                  label: 'Verse 1',
+                  lyricsByLang: { en: '[G]Amazing grace' },
+                },
+                nextSlide: {
+                  slideKey: '1:v2',
+                  index: 1,
+                  sectionId: 'v2',
+                  type: 'verse',
+                  label: 'Verse 2',
+                  lyricsByLang: { en: 'Twas grace that taught' },
+                },
+                cleared: false,
+                studio: studioBase,
+                updatedAt: Date.now(),
+              });
+
+              // 2) Two 1-second timer tick broadcasts where only studio countdown & updatedAt change
+              setTimeout(() => {
+                srv.broadcastLiveState({
+                  songId: 'amazing-grace',
+                  songTitle: 'Amazing Grace',
+                  playlistId: 'sunday-morning',
+                  playlistItemId: 'item-0',
+                  activeSlideIndex: 0,
+                  totalSlides: 4,
+                  slide: {
+                    slideKey: '0:v1',
+                    index: 0,
+                    sectionId: 'v1',
+                    type: 'verse',
+                    label: 'Verse 1',
+                    lyricsByLang: { en: '[G]Amazing grace' },
+                  },
+                  nextSlide: {
+                    slideKey: '1:v2',
+                    index: 1,
+                    sectionId: 'v2',
+                    type: 'verse',
+                    label: 'Verse 2',
+                    lyricsByLang: { en: 'Twas grace that taught' },
+                  },
+                  cleared: false,
+                  studio: {
+                    ...studioBase,
+                    stageTimers: [{ ...studioBase.stageTimers[0], remainingSec: 249 }],
+                  },
+                  updatedAt: Date.now() + 1000,
+                });
+
+                srv.broadcastLiveState({
+                  songId: 'amazing-grace',
+                  songTitle: 'Amazing Grace',
+                  playlistId: 'sunday-morning',
+                  playlistItemId: 'item-0',
+                  activeSlideIndex: 0,
+                  totalSlides: 4,
+                  slide: {
+                    slideKey: '0:v1',
+                    index: 0,
+                    sectionId: 'v1',
+                    type: 'verse',
+                    label: 'Verse 1',
+                    lyricsByLang: { en: '[G]Amazing grace' },
+                  },
+                  cleared: false,
+                  studio: {
+                    ...studioBase,
+                    stageTimers: [{ ...studioBase.stageTimers[0], remainingSec: 248 }],
+                  },
+                  updatedAt: Date.now() + 2000,
+                });
+
+                // 3) Real slide transition -> MUST emit a new SSE event
+                srv.broadcastLiveState({
+                  songId: 'amazing-grace',
+                  songTitle: 'Amazing Grace',
+                  playlistId: 'sunday-morning',
+                  playlistItemId: 'item-0',
+                  activeSlideIndex: 1,
+                  totalSlides: 4,
+                  slide: {
+                    slideKey: '1:v2',
+                    index: 1,
+                    sectionId: 'v2',
+                    type: 'verse',
+                    label: 'Verse 2',
+                    lyricsByLang: { en: 'Twas grace that taught' },
+                  },
+                  cleared: false,
+                  studio: {
+                    ...studioBase,
+                    stageTimers: [{ ...studioBase.stageTimers[0], remainingSec: 247 }],
+                  },
+                  updatedAt: Date.now() + 3000,
+                });
+              }, 20);
+            }
+
+            if (stateEvents.some((e) => e.activeSlideIndex === 1)) {
+              req.destroy();
+              resolve();
+            }
+          });
+        },
+      );
+      req.on('error', (err) => {
+        if (stateEvents.some((e) => e.activeSlideIndex === 1)) {
+          resolve();
+        } else {
+          reject(err);
+        }
+      });
+      setTimeout(() => {
+        req.destroy();
+        resolve();
+      }, 800);
+    });
+
+    // Should have: initial SSE snapshot (cleared: true), slide 0 (Amazing Grace), slide 1 (Amazing Grace).
+    // The 2 timer-tick broadcasts with unchanged iPad fields must NOT emit extra SSE events.
+    const songEvents = stateEvents.filter((e) => e.songId === 'amazing-grace');
+    expect(songEvents).toHaveLength(2);
+    expect(songEvents.map((e) => e.activeSlideIndex)).toEqual([0, 1]);
+
+    // Verify /api/state contains zero Phase 5 studio/admin fields or nextSlide
+    const apiState = JSON.parse((await rawRequest(status.port, 'GET', '/api/state')).body) as Record<string, unknown>;
+    expect(apiState.studio).toBeUndefined();
+    expect(apiState.nextSlide).toBeUndefined();
+    expect(apiState.stageConfig).toBeUndefined();
+    expect(apiState.stageTimers).toBeUndefined();
+    expect(apiState.customVariables).toBeUndefined();
+    expect(JSON.stringify(apiState)).not.toContain('Private stage cue');
+    expect(JSON.stringify(apiState)).not.toContain('WifiPasswordSecret');
+  });
 });

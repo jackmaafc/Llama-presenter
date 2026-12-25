@@ -233,6 +233,8 @@ export interface LiveState {
   activeSlideIndex: number | null;
   totalSlides: number;
   slide: SongSlide | null;
+  /** Phase 5: upcoming slide preview for Stage Confidence Monitor */
+  nextSlide?: SongSlide | null;
   /** When true, all lyric content is cleared globally */
   cleared: boolean;
   /** Phase 4: independent live background media layer (null when cleared) */
@@ -243,6 +245,8 @@ export interface LiveState {
   mediaTransition?: import('./transitions').TransitionSettings;
   /** Phase 4: optional per-song template override for the active lyric slide */
   songTemplateId?: string | null;
+  /** Phase 5: active Look, Messages, Props, Stage config, Timers snapshot, and Test Patterns */
+  studio?: import('./looksActions').LiveStudioSnapshot;
   updatedAt: number;
 }
 
@@ -295,6 +299,7 @@ export interface LibrarySnapshot {
   bibles?: import('./bible').BibleTranslationSummary[];
   templates?: import('./templates').SlideTemplate[];
   mediaLibrary?: import('./media').MediaLibraryData;
+  stageStudio?: import('./looksActions').StageStudioState;
 }
 
 export interface ZipImportReport {
@@ -303,6 +308,7 @@ export interface ZipImportReport {
   biblesImported?: number;
   templatesImported?: number;
   mediaCatalogRestored?: boolean;
+  stageStudioRestored?: boolean;
   settingsRestored: boolean;
   safetyBackupFile: string | null;
   warnings: string[];

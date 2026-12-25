@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   Eye,
+  Grid3X3,
   Monitor,
   Plus,
   RefreshCw,
@@ -25,6 +26,7 @@ interface DisplayModalProps {
   onClose: () => void;
   onRefreshDisplays: () => void;
   onIdentifyScreens: () => void;
+  onOpenTestPatterns: () => void;
   onUpdateOutputs: (outputs: OutputConfig[]) => void;
   onOpenOutputWindow: (outputId: string, forcePreview: boolean) => void;
   onCloseOutputWindow: (outputId: string) => void;
@@ -42,6 +44,7 @@ export const DisplayModal: React.FC<DisplayModalProps> = ({
   onClose,
   onRefreshDisplays,
   onIdentifyScreens,
+  onOpenTestPatterns,
   onUpdateOutputs,
   onOpenOutputWindow,
   onCloseOutputWindow,
@@ -106,6 +109,10 @@ export const DisplayModal: React.FC<DisplayModalProps> = ({
             </span>
           </div>
           <div className="row-wrap">
+            <button type="button" className="btn-secondary" onClick={onOpenTestPatterns}>
+              <Grid3X3 size={13} />
+              <span>Test Patterns…</span>
+            </button>
             <button type="button" className="btn-secondary" onClick={onRefreshDisplays}>
               <RefreshCw size={13} />
               <span>Refresh Displays</span>

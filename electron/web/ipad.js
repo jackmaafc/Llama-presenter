@@ -619,9 +619,31 @@
     }
   }
 
+  function liveStateSignature(state) {
+    if (!state || typeof state !== 'object') return '';
+    return JSON.stringify({
+      songId: state.songId || null,
+      songTitle: state.songTitle || '',
+      playlistId: state.playlistId || null,
+      playlistItemId: state.playlistItemId || null,
+      activeSlideIndex: state.cleared ? null : (state.activeSlideIndex !== undefined ? state.activeSlideIndex : null),
+      sectionId: state.cleared ? null : (state.sectionId || null),
+      totalSlides: state.totalSlides || 0,
+      cleared: Boolean(state.cleared),
+      reference: state.reference || null,
+      lyricsByLang: state.lyricsByLang || null
+    });
+  }
+
   function applyLiveState(nextState, forceJump) {
     if (!nextState || typeof nextState !== 'object') return;
+    var prevSig = liveStateSignature(appState.liveState);
+    var nextSig = liveStateSignature(nextState);
     appState.liveState = nextState;
+
+    if (!forceJump && prevSig === nextSig) {
+      return;
+    }
 
     if ((prefs.syncOn || forceJump) && nextState.songId && !isScriptureLiveState(nextState)) {
       if (appState.songs.some(function (s) { return s.id === nextState.songId; })) {
@@ -863,7 +885,7 @@
   el('sync-toggle').addEventListener('click', function () {
     prefs.syncOn = !prefs.syncOn;
     persistPrefs();
-    if (prefs.syncOn && appState.liveState.songId) {
+    if (prefs.syncOn && (appState.liveState.songId || isScriptureLiveState(appState.liveState))) {
       applyLiveState(appState.liveState, true);
     } else {
       syncToolbar();
@@ -874,7 +896,7 @@
     prefs.syncOn = true;
     persistPrefs();
     lastAutoScrolledKey = '';
-    if (appState.liveState.songId) {
+    if (appState.liveState.songId || isScriptureLiveState(appState.liveState)) {
       applyLiveState(appState.liveState, true);
     } else {
       syncToolbar();

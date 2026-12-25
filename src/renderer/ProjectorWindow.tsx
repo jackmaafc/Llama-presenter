@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_LANGUAGES } from '@shared/defaults';
+import { createDefaultStageConfig } from '@shared/stage';
 import {
   BUILT_IN_TEMPLATES,
   resolveTemplateForSlide,
@@ -14,6 +15,9 @@ import {
 import type { AppSettings, LanguagePack, LiveState, OutputConfig, SongSlide } from '@shared/types';
 import { BackgroundMediaLayer } from './components/BackgroundMediaLayer';
 import { SlideTextView } from './components/SlideTextView';
+import { StageMonitorCanvas } from './components/StageMonitorCanvas';
+import { StageOverlays } from './components/StageOverlays';
+import { TestPatternOverlay } from './components/TestPatternOverlay';
 import { getApi } from './utils/api';
 
 function useQueryParams(): URLSearchParams {
@@ -44,6 +48,7 @@ function renderSlideContent(
   output: OutputConfig | null,
   languages: LanguagePack[],
   baseFontPx: number,
+  showChords: boolean,
 ): React.ReactNode {
   const justifyContent =
     snap.template.verticalAlign === 'top'
@@ -64,7 +69,7 @@ function renderSlideContent(
         lyricsByLang={snap.slide.lyricsByLang}
         languagesToShow={output?.languages || ['en']}
         allLanguages={languages}
-        showChords={output?.showChords ?? false}
+        showChords={showChords}
         align={snap.template.textAlign}
         mode="projector"
         baseFontSizePx={baseFontPx}
@@ -86,6 +91,12 @@ export const ProjectorWindow: React.FC = () => {
   const [templates, setTemplates] = useState<SlideTemplate[]>(BUILT_IN_TEMPLATES);
   const [liveState, setLiveState] = useState<LiveState | null>(null);
   const [viewportHeight, setViewportHeight] = useState<number>(() => window.innerHeight);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [flashing, setFlashing] = useState(false);
+
+  // Track flashNonce transitions for Stage output amber flash
+  const lastFlashNonceRef = useRef<number | null>(null);
+  const flashTimerRef = useRef<number | null>(null);
 
   // Foreground double-buffer transition state
   const [activeFg, setActiveFg] = useState<ForegroundSlideSnapshot | null>(null);
@@ -99,6 +110,12 @@ export const ProjectorWindow: React.FC = () => {
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
+
+  useEffect(() => {
+    if (mode !== 'output') return;
+    const interval = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(interval);
+  }, [mode]);
 
   useEffect(() => {
     if (mode !== 'output') return;
@@ -125,15 +142,62 @@ export const ProjectorWindow: React.FC = () => {
     };
   }, [mode]);
 
+  const studio = liveState?.studio;
+  const stageConfig = studio?.stageConfig || createDefaultStageConfig();
+  const activeLook = studio?.activeLook ?? null;
+  const activeMessages = studio?.activeMessages ?? [];
+  const activeProps = studio?.activeProps ?? [];
+  const stageTimers = studio?.stageTimers ?? [];
+  const generalTimers = studio?.generalTimers ?? [];
+  const customVariables = studio?.customVariables ?? {};
+  const activeTestPatterns = studio?.activeTestPatterns ?? {};
+
   const output =
     settings?.outputs.find((o) => o.id === outputId) ||
     settings?.outputs[0] ||
     null;
 
+  // Trigger brief amber flash ring when flashNonce increments on Stage output
+  useEffect(() => {
+    const nonce = stageConfig.flashNonce ?? 0;
+    if (lastFlashNonceRef.current === null) {
+      lastFlashNonceRef.current = nonce;
+      return;
+    }
+    if (nonce !== lastFlashNonceRef.current) {
+      lastFlashNonceRef.current = nonce;
+      if (output?.category === 'STAGE') {
+        setFlashing(true);
+        if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current);
+        flashTimerRef.current = window.setTimeout(() => {
+          setFlashing(false);
+          flashTimerRef.current = null;
+        }, 1200);
+      }
+    }
+  }, [output?.category, stageConfig.flashNonce]);
+
+  useEffect(() => {
+    return () => {
+      if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current);
+    };
+  }, []);
+
   const languages = settings?.languages || DEFAULT_LANGUAGES;
   const shouldBlank = !output || !output.enabled || output.blanked;
+  const activePattern = output ? activeTestPatterns[output.id] : undefined;
+
+  const lookAllowsMedia = activeLook ? activeLook.showMedia : true;
+  const lookAllowsLyrics = activeLook ? activeLook.showLyrics : true;
+  const lookAllowsMessages = activeLook ? activeLook.showMessages : true;
+  const lookAllowsProps = activeLook ? activeLook.showProps : true;
+  const effectiveShowChords = Boolean(
+    output && (output.showChords || activeLook?.showChords),
+  );
+
   const hasSlide = Boolean(
     !shouldBlank &&
+      lookAllowsLyrics &&
       liveState &&
       !liveState.cleared &&
       liveState.slide &&
@@ -144,10 +208,10 @@ export const ProjectorWindow: React.FC = () => {
     () =>
       resolveTemplateForSlide({
         templates,
-        songTemplateId: liveState?.songTemplateId,
+        songTemplateId: activeLook?.templateId || liveState?.songTemplateId,
         outputTemplateId: output?.templateId,
       }),
-    [liveState?.songTemplateId, output?.templateId, templates],
+    [activeLook?.templateId, liveState?.songTemplateId, output?.templateId, templates],
   );
 
   const lyricTransition: TransitionSettings =
@@ -163,7 +227,6 @@ export const ProjectorWindow: React.FC = () => {
           .map((k) => `${k}=${liveState.slide!.lyricsByLang[k] || ''}`)
           .join('|')
       : '';
-    // Deterministic compact hash over the full slide text + reference so >80-char slides never collide
     let hash = 2166136261;
     const sig = `${lyricsSig}#${liveState.slide.reference || ''}`;
     for (let i = 0; i < sig.length; i += 1) {
@@ -177,7 +240,6 @@ export const ProjectorWindow: React.FC = () => {
   useEffect(() => {
     const nextKey = nextFg?.key || 'none';
     if (nextKey === prevFgKeyRef.current) {
-      // Update template/text in place without restarting animation when same slide stays live
       if (nextFg) setActiveFg(nextFg);
       return;
     }
@@ -247,47 +309,95 @@ export const ProjectorWindow: React.FC = () => {
     ['--cd-tr-easing' as string]: transitionToCssEasing(lyricTransition.easing),
   };
 
+  const tokenContext = {
+    nowMs,
+    stageTimers,
+    generalTimers,
+    variables: customVariables,
+  };
+
+  const isDedicatedStage = output?.category === 'STAGE' && stageConfig.mode !== 'mirror';
+
   return (
     <div
-      className="projector-canvas"
+      className={`projector-canvas ${flashing && output?.category === 'STAGE' ? 'cd-flash-ring' : ''}`}
       style={{
         backgroundColor: output?.backgroundColor || '#0D0D10',
       }}
     >
-      {/* Layer 1: Independent Background Media (Gradients / Images / Videos) */}
-      <BackgroundMediaLayer
-        media={shouldBlank ? null : liveState?.backgroundMedia}
-        transition={mediaTransition}
-        forceMute={isPreview || output?.category === 'STAGE'}
-        onMediaEnded={(ended) => {
-          void getApi().notifyMediaEnded(ended.itemId, ended.revision);
-        }}
-      />
+      {/* Highest Priority: Display Test Pattern Overlay */}
+      {activePattern ? (
+        <TestPatternOverlay
+          pattern={activePattern}
+          outputLabel={(output?.name || outputId).toUpperCase()}
+        />
+      ) : isDedicatedStage ? (
+        /* Dedicated Stage Confidence Monitor (Normal or Timer on Stage mode) */
+        shouldBlank ? null : (
+          <StageMonitorCanvas
+            slide={liveState?.slide ?? null}
+            nextSlide={liveState?.nextSlide ?? null}
+            cleared={liveState?.cleared ?? true}
+            languagesToShow={output?.languages || ['en']}
+            allLanguages={languages}
+            stageConfig={stageConfig}
+            stageTimers={stageTimers}
+            nowMs={nowMs}
+            showChords={Boolean(stageConfig.showChordsOnStage && (output?.showChords || activeLook?.showChords))}
+            flashing={flashing}
+          />
+        )
+      ) : (
+        <>
+          {/* Layer 1: Independent Background Media */}
+          <BackgroundMediaLayer
+            media={shouldBlank || !lookAllowsMedia ? null : liveState?.backgroundMedia}
+            transition={mediaTransition}
+            forceMute={isPreview || output?.category === 'STAGE'}
+            onMediaEnded={(ended) => {
+              void getApi().notifyMediaEnded(ended.itemId, ended.revision);
+            }}
+          />
 
-      {/* Layer 2: Independent Foreground Lyrics / Scripture */}
-      <div className="projector-fg-layer" style={fgVars}>
-        {leavingFg && !isCut && (
-          <div
-            key={`fg-leave-${leavingFg.key}-${fgAnimSeq}`}
-            className={`cd-tr-slot cd-tr-leave cd-tr-${lyricTransition.preset}`}
-          >
-            {renderSlideContent(leavingFg, output, languages, baseFontPx)}
+          {/* Layer 2: Independent Foreground Lyrics / Scripture */}
+          <div className="projector-fg-layer" style={fgVars}>
+            {leavingFg && !isCut && (
+              <div
+                key={`fg-leave-${leavingFg.key}-${fgAnimSeq}`}
+                className={`cd-tr-slot cd-tr-leave cd-tr-${lyricTransition.preset}`}
+              >
+                {renderSlideContent(leavingFg, output, languages, baseFontPx, effectiveShowChords)}
+              </div>
+            )}
+            {activeFg && (
+              <div
+                key={`fg-enter-${activeFg.key}-${fgAnimSeq}`}
+                className={`cd-tr-slot ${!isCut && fgAnimSeq > 0 ? `cd-tr-enter cd-tr-${lyricTransition.preset}` : ''}`}
+              >
+                {renderSlideContent(activeFg, output, languages, baseFontPx, effectiveShowChords)}
+              </div>
+            )}
           </div>
-        )}
-        {activeFg && (
-          <div
-            key={`fg-enter-${activeFg.key}-${fgAnimSeq}`}
-            className={`cd-tr-slot ${!isCut && fgAnimSeq > 0 ? `cd-tr-enter cd-tr-${lyricTransition.preset}` : ''}`}
-          >
-            {renderSlideContent(activeFg, output, languages, baseFontPx)}
-          </div>
-        )}
-      </div>
+
+          {/* Layer 3: Messages & Props Overlays (Audience/Stream or Stage Mirror mode) */}
+          {!shouldBlank && output && (
+            <StageOverlays
+              category={output.category}
+              activeMessages={activeMessages}
+              activeProps={activeProps}
+              showMessages={lookAllowsMessages}
+              showProps={lookAllowsProps}
+              tokenContext={tokenContext}
+            />
+          )}
+        </>
+      )}
 
       {isPreview && output && (
         <div className="projector-preview-chip">
           Preview · {output.name}
           {output.blanked ? ' (Blanked)' : ''}
+          {activePattern ? ` · Pattern` : ''}
         </div>
       )}
     </div>

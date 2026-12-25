@@ -5,7 +5,7 @@ import {
 } from './transitions';
 import type { AppSettings, LanguagePack, OutputConfig, SongGroup } from './types';
 
-export const APP_VERSION = '0.4.0';
+export const APP_VERSION = '0.5.0';
 export const SCHEMA_VERSION = 1;
 export const MAX_BACKUPS_DEFAULT = 10;
 export const DEFAULT_IPAD_PORT = 41700;
