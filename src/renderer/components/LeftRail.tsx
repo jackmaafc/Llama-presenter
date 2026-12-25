@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  BookUp,
   Cast,
   ChevronLeft,
   ChevronRight,
@@ -9,12 +10,21 @@ import {
   Tv2,
   Users,
 } from 'lucide-react';
+import type { BibleTranslationSummary } from '@shared/bible';
 import type { LanguagePack, OutputConfig } from '@shared/types';
+import type { WorkspaceMode } from './TopBar';
 
 interface LeftRailProps {
+  workspace: WorkspaceMode;
   collapsed: boolean;
   languages: LanguagePack[];
   outputs: OutputConfig[];
+  bibles: BibleTranslationSummary[];
+  browseLanguage: string;
+  selectedTranslationId: string;
+  onBrowseLanguageChange: (langCode: string) => void;
+  onSelectedTranslationChange: (bibleId: string) => void;
+  onOpenBibleImport: () => void;
   onToggleCollapse: () => void;
   onToggleLanguageForOutput: (outputId: string, langCode: string) => void;
   onOpenLanguagesSettings: () => void;
@@ -23,9 +33,16 @@ interface LeftRailProps {
 }
 
 export const LeftRail: React.FC<LeftRailProps> = ({
+  workspace,
   collapsed,
   languages,
   outputs,
+  bibles,
+  browseLanguage,
+  selectedTranslationId,
+  onBrowseLanguageChange,
+  onSelectedTranslationChange,
+  onOpenBibleImport,
   onToggleCollapse,
   onToggleLanguageForOutput,
   onOpenLanguagesSettings,
@@ -42,11 +59,22 @@ export const LeftRail: React.FC<LeftRailProps> = ({
     { key: 'STG', output: primaryStg },
   ];
 
+  const isScripture = workspace === 'scripture';
+  const availableBrowseLangs = Array.from(new Set(bibles.map((b) => b.language)));
+  const filteredBibles =
+    browseLanguage === 'all'
+      ? bibles
+      : bibles.filter((b) => b.language === browseLanguage);
+
   return (
     <aside className={`left-rail ${collapsed ? 'collapsed' : ''}`}>
       <div className="rail-top">
         <div className="rail-header">
-          {!collapsed && <span className="rail-section-label">Song Languages</span>}
+          {!collapsed && (
+            <span className="rail-section-label">
+              {isScripture ? 'Browsing In' : 'Song Languages'}
+            </span>
+          )}
           <button
             type="button"
             className="btn-icon"
@@ -57,6 +85,58 @@ export const LeftRail: React.FC<LeftRailProps> = ({
             {collapsed ? <ChevronRight size={15} /> : <ChevronLeft size={15} />}
           </button>
         </div>
+
+        {!collapsed && isScripture && (
+          <div className="rail-bible-controls">
+            <label className="rail-field">
+              <span className="rail-field-label">Language</span>
+              <select
+                className="select"
+                style={{ width: '100%', padding: '5px 8px', fontSize: 12 }}
+                value={browseLanguage}
+                onChange={(e) => onBrowseLanguageChange(e.target.value)}
+                aria-label="Browse Bible language"
+              >
+                <option value="all">All installed ({bibles.length})</option>
+                {availableBrowseLangs.map((code) => {
+                  const pack = languages.find((l) => l.code === code);
+                  return (
+                    <option key={code} value={code}>
+                      {pack ? `${pack.label} (${pack.nativeLabel})` : code.toUpperCase()}
+                    </option>
+                  );
+                })}
+              </select>
+            </label>
+
+            <label className="rail-field">
+              <span className="rail-field-label">Translation</span>
+              <select
+                className="select"
+                style={{ width: '100%', padding: '5px 8px', fontSize: 12 }}
+                value={selectedTranslationId}
+                onChange={(e) => onSelectedTranslationChange(e.target.value)}
+                aria-label="Primary Bible translation"
+                disabled={filteredBibles.length === 0}
+              >
+                {filteredBibles.length === 0 ? (
+                  <option value="">No Bible installed</option>
+                ) : (
+                  filteredBibles.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.abbreviation} — {b.isSample ? `${b.name}` : b.name}
+                    </option>
+                  ))
+                )}
+              </select>
+            </label>
+
+            <div className="rail-divider" style={{ margin: '6px 0' }} />
+            <span className="rail-section-label" style={{ padding: '0 2px' }}>
+              Scripture Languages
+            </span>
+          </div>
+        )}
 
         {!collapsed && (
           <>
@@ -95,15 +175,27 @@ export const LeftRail: React.FC<LeftRailProps> = ({
               </div>
             ))}
 
-            <button
-              type="button"
-              className="rail-link-btn"
-              onClick={onOpenLanguagesSettings}
-              title="Add or manage custom language packs"
-            >
-              <Plus size={14} />
-              <span>Add Language…</span>
-            </button>
+            {isScripture ? (
+              <button
+                type="button"
+                className="rail-link-btn rail-import-bible-btn"
+                onClick={onOpenBibleImport}
+                title="Import a Zefania, OSIS, OpenSong, USFM, or JSON Bible file with licence check"
+              >
+                <BookUp size={14} />
+                <span>Import Bible…</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="rail-link-btn"
+                onClick={onOpenLanguagesSettings}
+                title="Add or manage custom language packs"
+              >
+                <Plus size={14} />
+                <span>Add Language…</span>
+              </button>
+            )}
           </>
         )}
       </div>

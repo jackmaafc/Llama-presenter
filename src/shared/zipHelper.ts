@@ -1,8 +1,9 @@
 import JSZip from 'jszip';
 
 export const ZIP_MAX_ENTRIES = 1000;
-export const ZIP_MAX_FILE_BYTES = 2 * 1024 * 1024; // 2 MB per file
-export const ZIP_MAX_TOTAL_BYTES = 50 * 1024 * 1024; // 50 MB total uncompressed
+export const ZIP_MAX_FILE_BYTES = 2 * 1024 * 1024; // 2 MB per song/playlist/settings file
+export const ZIP_MAX_BIBLE_FILE_BYTES = 40 * 1024 * 1024; // 40 MB per Bible JSON file
+export const ZIP_MAX_TOTAL_BYTES = 120 * 1024 * 1024; // 120 MB total uncompressed
 
 export interface ArchiveEntryFile {
   /** Forward-slash relative path inside the archive (e.g. "songs/amazing-grace.cho") */
@@ -62,6 +63,15 @@ export function isAllowedLibraryZipPath(normalizedPath: string): boolean {
     return true;
   }
   if (normalizedPath.startsWith('playlists/') && normalizedPath.endsWith('.json')) {
+    const parts = normalizedPath.split('/');
+    if (parts.length !== 2) return false;
+    const filename = parts[1];
+    if (filename.startsWith('.') || filename.length <= '.json'.length) return false;
+    const stem = filename.slice(0, -'.json'.length);
+    if (!stem || WINDOWS_RESERVED_STEM.test(stem)) return false;
+    return true;
+  }
+  if (normalizedPath.startsWith('bibles/') && normalizedPath.endsWith('.json')) {
     const parts = normalizedPath.split('/');
     if (parts.length !== 2) return false;
     const filename = parts[1];
@@ -228,19 +238,26 @@ function readZipEntryWithLimit(
  */
 export async function parseAndValidateLibraryZip(
   zipBytes: Uint8Array,
-  limits = {
+  limits?: {
+    maxEntries: number;
+    maxFileBytes: number;
+    maxTotalBytes: number;
+    maxBibleFileBytes?: number;
+  },
+): Promise<ValidatedZipExtract> {
+  const effectiveLimits = limits ?? {
     maxEntries: ZIP_MAX_ENTRIES,
     maxFileBytes: ZIP_MAX_FILE_BYTES,
     maxTotalBytes: ZIP_MAX_TOTAL_BYTES,
-  },
-): Promise<ValidatedZipExtract> {
-  assertRawZipEntryNamesSafe(zipBytes, limits.maxEntries);
+    maxBibleFileBytes: ZIP_MAX_BIBLE_FILE_BYTES,
+  };
+  assertRawZipEntryNamesSafe(zipBytes, effectiveLimits.maxEntries);
   const zip = await JSZip.loadAsync(zipBytes);
   const allNames = Object.keys(zip.files);
 
-  if (allNames.length > limits.maxEntries) {
+  if (allNames.length > effectiveLimits.maxEntries) {
     throw new Error(
-      `Archive rejected: contains ${allNames.length} entries (limit is ${limits.maxEntries}).`,
+      `Archive rejected: contains ${allNames.length} entries (limit is ${effectiveLimits.maxEntries}).`,
     );
   }
 
@@ -274,13 +291,18 @@ export async function parseAndValidateLibraryZip(
       continue;
     }
 
-    const remainingTotal = Math.max(0, limits.maxTotalBytes - totalBytes);
+    const remainingTotal = Math.max(0, effectiveLimits.maxTotalBytes - totalBytes);
+    const isBibleFile = check.normalized.startsWith('bibles/') && check.normalized.endsWith('.json');
+    const perFileLimit =
+      isBibleFile && effectiveLimits.maxBibleFileBytes !== undefined
+        ? effectiveLimits.maxBibleFileBytes
+        : effectiveLimits.maxFileBytes;
     const bytes = await readZipEntryWithLimit(
       entry,
       check.normalized,
-      limits.maxFileBytes,
+      perFileLimit,
       remainingTotal,
-      limits.maxTotalBytes,
+      effectiveLimits.maxTotalBytes,
     );
     totalBytes += bytes.byteLength;
 

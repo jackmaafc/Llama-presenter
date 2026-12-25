@@ -1,5 +1,15 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
+  BibleFilePreview,
+  BibleImportRequest,
+  BiblePassage,
+  BiblePassageRef,
+  BibleSearchHit,
+  BibleSearchOptions,
+  BibleTranslation,
+  BibleTranslationSummary,
+} from '../src/shared/bible';
+import type {
   AppSettings,
   BackupEntry,
   DisplayInfo,
@@ -34,6 +44,22 @@ export interface ChurchDeskApi {
   createBackup(): Promise<OperationResult<BackupEntry>>;
   restoreBackup(filename: string): Promise<OperationResult<ZipImportReport>>;
   openExternalSearch(query: string): Promise<OperationResult<void>>;
+  openExternalUrl(url: string): Promise<OperationResult<void>>;
+
+  // Bibles & Scripture (Phase 3)
+  listBibles(): Promise<OperationResult<BibleTranslationSummary[]>>;
+  getBible(bibleId: string): Promise<OperationResult<BibleTranslation>>;
+  lookupPassage(
+    ref: string,
+    translationIds: string[],
+  ): Promise<OperationResult<{ ref: BiblePassageRef; passage: BiblePassage } | null>>;
+  searchBible(
+    query: string,
+    options?: BibleSearchOptions,
+  ): Promise<OperationResult<BibleSearchHit[]>>;
+  chooseAndPreviewBibleFile(): Promise<OperationResult<BibleFilePreview | null>>;
+  importConfirmedBible(input: BibleImportRequest): Promise<OperationResult<BibleTranslationSummary>>;
+  deleteBible(bibleId: string): Promise<OperationResult<void>>;
 
   // Displays & Live Output
   getDisplays(): Promise<OperationResult<DisplayInfo[]>>;
@@ -89,6 +115,15 @@ const api: ChurchDeskApi = {
   createBackup: () => ipcRenderer.invoke('backup:create'),
   restoreBackup: (filename) => ipcRenderer.invoke('backup:restore', filename),
   openExternalSearch: (query) => ipcRenderer.invoke('external:search-lyrics', query),
+  openExternalUrl: (url) => ipcRenderer.invoke('external:open-url', url),
+
+  listBibles: () => ipcRenderer.invoke('bible:list'),
+  getBible: (bibleId) => ipcRenderer.invoke('bible:get', bibleId),
+  lookupPassage: (ref, translationIds) => ipcRenderer.invoke('bible:lookup', { ref, translationIds }),
+  searchBible: (query, options) => ipcRenderer.invoke('bible:search', { query, options }),
+  chooseAndPreviewBibleFile: () => ipcRenderer.invoke('bible:chooseAndPreviewFile'),
+  importConfirmedBible: (input) => ipcRenderer.invoke('bible:importConfirmed', input),
+  deleteBible: (bibleId) => ipcRenderer.invoke('bible:delete', bibleId),
 
   getDisplays: () => ipcRenderer.invoke('display:list'),
   getOpenOutputs: () => ipcRenderer.invoke('display:open-ids'),

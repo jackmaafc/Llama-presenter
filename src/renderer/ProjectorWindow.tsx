@@ -104,6 +104,7 @@ export const ProjectorWindow: React.FC = () => {
           align={output?.textAlign ?? 'center'}
           mode="projector"
           baseFontSizePx={baseFontPx}
+          reference={liveState.slide.reference}
         />
       )}
     </div>

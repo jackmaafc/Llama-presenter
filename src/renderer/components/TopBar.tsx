@@ -1,12 +1,16 @@
 import React from 'react';
-import { FilePlus2, Monitor, Settings, Smartphone, Sparkles, Music2 } from 'lucide-react';
+import { BookOpen, FilePlus2, Monitor, Music2, Settings, Smartphone, Sparkles } from 'lucide-react';
 import { Logo } from './Logo';
 
+export type WorkspaceMode = 'show' | 'scripture';
+
 interface TopBarProps {
+  workspace: WorkspaceMode;
   openOutputCount: number;
   hasLiveSlide: boolean;
   ipadServerRunning: boolean;
   ipadConnectedClients: number;
+  onSelectWorkspace: (mode: WorkspaceMode) => void;
   onNewSong: () => void;
   onQuickImport: () => void;
   onOpenIpadChords: () => void;
@@ -15,10 +19,12 @@ interface TopBarProps {
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
+  workspace,
   openOutputCount,
   hasLiveSlide,
   ipadServerRunning,
   ipadConnectedClients,
+  onSelectWorkspace,
   onNewSong,
   onQuickImport,
   onOpenIpadChords,
@@ -31,12 +37,27 @@ export const TopBar: React.FC<TopBarProps> = ({
         <div className="brand">
           <Logo size={26} />
           <span className="brand-name">ChurchDesk</span>
-          <span className="brand-badge">Phase 2</span>
+          <span className="brand-badge">Phase 3</span>
         </div>
 
-        <button type="button" className="nav-pill active" title="Song library, playlists, and slide console">
+        <button
+          type="button"
+          className={`nav-pill ${workspace === 'show' ? 'active' : ''}`}
+          onClick={() => onSelectWorkspace('show')}
+          title="Song library, playlists, and slide console"
+        >
           <Music2 size={14} />
           <span>Show</span>
+        </button>
+
+        <button
+          type="button"
+          className={`nav-pill ${workspace === 'scripture' ? 'active' : ''}`}
+          onClick={() => onSelectWorkspace('scripture')}
+          title="Bible search, passages, multilingual verses, and Bible file import"
+        >
+          <BookOpen size={14} />
+          <span>Scripture</span>
         </button>
 
         <button

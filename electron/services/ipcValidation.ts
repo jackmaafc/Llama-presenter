@@ -1,3 +1,4 @@
+import { normalizeBibleBookCode, type BibleImportRequest, type BibleLicenceType, type BibleSearchOptions } from '../../src/shared/bible';
 import { normalizeSectionType, sanitizeLangCode, sanitizeSectionId, slugifySongId } from '../../src/shared/chordpro';
 import { DEFAULT_IPAD_PORT } from '../../src/shared/defaults';
 import type {
@@ -177,11 +178,21 @@ export function validatePlaylistInput(value: unknown): Playlist {
     }
     const itemId = asString(raw.id, 100).trim().replace(/[^a-zA-Z0-9_-]/g, '') || `item-${idx + 1}`;
     const songId = validateIdString(raw.songId, 'song ID');
-    return {
+    const kind = raw.kind === 'scripture' ? 'scripture' : raw.kind === 'song' ? 'song' : undefined;
+    const item: PlaylistItem = {
       id: itemId,
       songId,
       title: asString(raw.title, 200, songId).trim() || songId,
     };
+    if (kind) item.kind = kind;
+    if (kind === 'scripture') {
+      const refStr = asString(raw.scriptureRef, 120).trim();
+      if (refStr) item.scriptureRef = refStr;
+      if (typeof raw.translationId === 'string' && raw.translationId.trim()) {
+        item.translationId = validateIdString(raw.translationId, 'translation ID');
+      }
+    }
+    return item;
   });
 
   const now = new Date().toISOString();
@@ -370,6 +381,9 @@ export function validateLiveStateInput(value: unknown): LiveState {
       label: asString(value.slide.label, 80, ''),
       lyricsByLang,
     };
+    if (typeof value.slide.reference === 'string' && value.slide.reference.trim()) {
+      slide.reference = value.slide.reference.trim().slice(0, 160);
+    }
   }
 
   return {
@@ -383,4 +397,94 @@ export function validateLiveStateInput(value: unknown): LiveState {
     cleared,
     updatedAt: Date.now(),
   };
+}
+
+export function validateBibleLicenceType(value: unknown): BibleLicenceType {
+  if (value === 'public-domain' || value === 'open-licence' || value === 'personal-licensed') {
+    return value;
+  }
+  throw new Error('Please choose a valid Bible licence type (Public Domain, Open Licence, or Personal/Church Licensed).');
+}
+
+/**
+ * Strictly enforces backend licence confirmation before any Bible file can be imported.
+ * Never trusts client-side validation alone.
+ */
+export function validateBibleImportInput(value: unknown): BibleImportRequest {
+  if (!isRecord(value)) {
+    throw new Error('Bible import request must be an object.');
+  }
+  if (value.licenceConfirmed !== true) {
+    throw new Error(
+      'Import rejected: you must explicitly confirm you have the licence or legal right to use this Bible translation.',
+    );
+  }
+  const licenceType = validateBibleLicenceType(value.licenceType);
+  const licenceNote = asString(value.licenceNote, 1000).trim();
+  if (!licenceNote) {
+    throw new Error('Import rejected: please provide a licence or copyright note before importing.');
+  }
+  const filePath = asString(value.filePath, 1000).trim();
+  if (!filePath || filePath.includes('\0')) {
+    throw new Error('Invalid Bible file path.');
+  }
+  const name = asString(value.name, 160).trim();
+  if (!name) {
+    throw new Error('Please enter a name for this Bible translation.');
+  }
+  const abbreviation = asString(value.abbreviation, 16).trim().toUpperCase();
+  if (!abbreviation) {
+    throw new Error('Please enter a short abbreviation (e.g. KJV, WEB, TB).');
+  }
+  const language = sanitizeLangCode(asString(value.language, 16, 'en'));
+  const description = typeof value.description === 'string' ? value.description.trim().slice(0, 600) : undefined;
+
+  return {
+    filePath,
+    name,
+    abbreviation,
+    language,
+    licenceType,
+    licenceNote,
+    licenceConfirmed: true,
+    ...(description ? { description } : {}),
+  };
+}
+
+export function validateBibleSearchOptions(value: unknown): BibleSearchOptions {
+  if (!isRecord(value)) return {};
+  const opts: BibleSearchOptions = {};
+  if (typeof value.translationId === 'string' && value.translationId.trim()) {
+    opts.translationId = validateIdString(value.translationId, 'translation ID');
+  }
+  if (typeof value.bookCode === 'string' && value.bookCode.trim()) {
+    const normalized = normalizeBibleBookCode(value.bookCode);
+    if (normalized) opts.bookCode = normalized;
+  }
+  if (typeof value.limit === 'number' && Number.isFinite(value.limit)) {
+    opts.limit = Math.round(asNumber(value.limit, 1, 200, 100));
+  }
+  return opts;
+}
+
+export function validateBibleLookupInput(value: unknown): { ref: string; translationIds: string[] } {
+  if (!isRecord(value)) {
+    throw new Error('Bible lookup payload must be an object.');
+  }
+  const ref = asString(value.ref, 120).trim();
+  if (!ref) {
+    throw new Error('Please enter a Bible reference (e.g. John 3:16).');
+  }
+  const rawIds = Array.isArray(value.translationIds) ? value.translationIds : [];
+  const translationIds = Array.from(
+    new Set(
+      rawIds
+        .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+        .map((id) => validateIdString(id, 'translation ID')),
+    ),
+  ).slice(0, 10);
+  if (translationIds.length === 0) {
+    throw new Error('Please select at least one Bible translation.');
+  }
+  return { ref, translationIds };
 }

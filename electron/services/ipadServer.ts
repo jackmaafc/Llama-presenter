@@ -384,10 +384,27 @@ export class IpadServer {
 
   /** Broadcasts updated live state from the desktop console to all connected iPads. */
   broadcastLiveState(state: LiveState | IpadLiveState): void {
+    const slide = 'slide' in state ? state.slide : null;
     const sectionId =
       'sectionId' in state
         ? state.sectionId
-        : state.slide?.sectionId ?? null;
+        : slide?.sectionId ?? null;
+    const reference =
+      'reference' in state
+        ? state.reference
+        : slide?.reference;
+    const isScripture =
+      !state.cleared &&
+      Boolean(
+        reference ||
+          (state.songId && state.songId.startsWith('scripture:')) ||
+          (!state.songId && slide),
+      );
+    const lyricsByLang = isScripture
+      ? 'lyricsByLang' in state
+        ? state.lyricsByLang
+        : slide?.lyricsByLang
+      : undefined;
 
     this.liveState = {
       songId: state.songId ?? null,
@@ -398,6 +415,8 @@ export class IpadServer {
       sectionId: state.cleared ? null : sectionId,
       totalSlides: state.totalSlides ?? 0,
       cleared: Boolean(state.cleared),
+      ...(isScripture && reference ? { reference } : {}),
+      ...(isScripture && lyricsByLang ? { lyricsByLang } : {}),
       updatedAt: Date.now(),
     };
 

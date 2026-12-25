@@ -247,8 +247,8 @@
 
     var liveSongDiffers =
       !appState.liveState.cleared &&
-      appState.liveState.songId &&
-      appState.liveState.songId !== appState.viewingSongId;
+      (isScriptureLiveState(appState.liveState) ||
+        (Boolean(appState.liveState.songId) && appState.liveState.songId !== appState.viewingSongId));
 
     backBtn.classList.toggle('hidden', prefs.syncOn && !liveSongDiffers);
 
@@ -385,11 +385,69 @@
     return found ? (found.nativeLabel || found.label) : code.toUpperCase();
   }
 
+  function isScriptureLiveState(state) {
+    if (!state || state.cleared) return false;
+    if (state.songId && String(state.songId).indexOf('scripture:') === 0) return true;
+    if (!state.songId && (state.reference || state.lyricsByLang)) return true;
+    return false;
+  }
+
   function renderCurrentSong() {
     var header = el('song-header');
     var container = el('sections-container');
     header.textContent = '';
     container.textContent = '';
+
+    // Show live Scripture verse cleanly without crashing when songId is null or starts with scripture:
+    if (prefs.syncOn && isScriptureLiveState(appState.liveState)) {
+      var refLabel = appState.liveState.reference || appState.liveState.songTitle || 'Scripture';
+      var titleRowS = document.createElement('div');
+      titleRowS.className = 'song-title-row';
+      var h1S = document.createElement('h1');
+      h1S.className = 'song-title';
+      h1S.textContent = refLabel;
+      titleRowS.appendChild(h1S);
+      var tagS = document.createElement('span');
+      tagS.className = 'live-tag';
+      tagS.textContent = 'LIVE SCRIPTURE';
+      titleRowS.appendChild(tagS);
+      header.appendChild(titleRowS);
+
+      var cardS = document.createElement('section');
+      cardS.className = 'section-card is-live';
+      cardS.style.fontSize = prefs.fontSize + 'px';
+      var byLang = appState.liveState.lyricsByLang || {};
+      var langKeys = Object.keys(byLang).filter(function (c) { return (byLang[c] || '').trim(); });
+      if (langKeys.length === 0) {
+        var emptyVerse = document.createElement('div');
+        emptyVerse.className = 'plain-line';
+        emptyVerse.textContent = refLabel;
+        cardS.appendChild(emptyVerse);
+      } else {
+        langKeys.forEach(function (code) {
+          var blockS = document.createElement('div');
+          blockS.className = 'lang-block';
+          if (langKeys.length > 1) {
+            var ltS = document.createElement('div');
+            ltS.className = 'lang-tag';
+            ltS.textContent = getLangLabel(code);
+            blockS.appendChild(ltS);
+          }
+          var txtS = document.createElement('div');
+          txtS.className = 'plain-line';
+          txtS.textContent = byLang[code];
+          blockS.appendChild(txtS);
+          cardS.appendChild(blockS);
+        });
+      }
+      var refFoot = document.createElement('div');
+      refFoot.className = 'section-label';
+      refFoot.style.marginTop = '12px';
+      refFoot.textContent = '— ' + refLabel;
+      cardS.appendChild(refFoot);
+      container.appendChild(cardS);
+      return;
+    }
 
     var song = appState.songs.find(function (s) { return s.id === appState.viewingSongId; });
     if (!song) {
@@ -565,11 +623,11 @@
     if (!nextState || typeof nextState !== 'object') return;
     appState.liveState = nextState;
 
-    if ((prefs.syncOn || forceJump) && nextState.songId) {
+    if ((prefs.syncOn || forceJump) && nextState.songId && !isScriptureLiveState(nextState)) {
       if (appState.songs.some(function (s) { return s.id === nextState.songId; })) {
         appState.viewingSongId = nextState.songId;
       }
-    } else if (!appState.viewingSongId && appState.songs.length > 0) {
+    } else if (!appState.viewingSongId && appState.songs.length > 0 && !isScriptureLiveState(nextState)) {
       appState.viewingSongId = appState.songs[0].id;
     }
 
@@ -615,7 +673,7 @@
       }
     }
 
-    if (statePayload && statePayload.songId) {
+    if (statePayload && (statePayload.songId || isScriptureLiveState(statePayload))) {
       applyLiveState(statePayload, prefs.syncOn);
     } else if (!appState.viewingSongId && appState.songs.length > 0) {
       appState.viewingSongId = appState.songs[0].id;

@@ -93,6 +93,15 @@ body.projector-body,
   letter-spacing: 0.03em;
 }
 
+.projector-scripture-ref {
+  margin-top: 0.35em;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: #fcdf50;
+  opacity: 0.92;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.8);
+}
+
 /* Identify Screens overlay */
 .identify-overlay {
   width: 100vw;

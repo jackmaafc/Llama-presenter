@@ -1,4 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  formatBibleRefLabel,
+  mergeVerseCards,
+  splitVerseCard,
+  type BibleSearchHit,
+  type BibleTranslationSummary,
+  type BibleVerseCard,
+} from '@shared/bible';
 import { expandSongSlides, slugifySongId } from '@shared/chordpro';
 import type {
   AppSettings,
@@ -11,21 +19,25 @@ import type {
   OutputCategory,
   OutputConfig,
   Playlist,
+  PlaylistItem,
   SearchResult,
   Song,
   SongSlide,
   SongSummary,
 } from '@shared/types';
+import { BibleBrowseModal } from './components/BibleBrowseModal';
+import { BibleImportModal } from './components/BibleImportModal';
 import { DisplayModal } from './components/DisplayModal';
 import { IpadChordModal } from './components/IpadChordModal';
 import { LeftRail } from './components/LeftRail';
 import { LibrarySidebar } from './components/LibrarySidebar';
 import { PlaylistModal } from './components/PlaylistModal';
 import { RightOutputRail } from './components/RightOutputRail';
+import { ScriptureView, type ScripturePassageBlock } from './components/ScriptureView';
 import { SettingsModal, type SettingsTab } from './components/SettingsModal';
 import { SongEditorModal } from './components/SongEditorModal';
 import { SongGridView } from './components/SongGridView';
-import { TopBar } from './components/TopBar';
+import { TopBar, type WorkspaceMode } from './components/TopBar';
 import { getApi } from './utils/api';
 
 function createEmptySong(primaryLang = 'en'): Song {
@@ -105,6 +117,17 @@ export const App: React.FC = () => {
   const [previewOutputId, setPreviewOutputId] = useState<string>('audience');
   const [liveState, setLiveState] = useState<LiveState>(INITIAL_LIVE_STATE);
 
+  // Phase 3: Scripture & Bible state
+  const [workspace, setWorkspace] = useState<WorkspaceMode>('show');
+  const [bibles, setBibles] = useState<BibleTranslationSummary[]>([]);
+  const [browseLanguage, setBrowseLanguage] = useState<string>('en');
+  const [selectedTranslationId, setSelectedTranslationId] = useState<string>('');
+  const [scriptureBlocks, setScriptureBlocks] = useState<ScripturePassageBlock[]>([]);
+  const [bibleSearchQuery, setBibleSearchQuery] = useState('');
+  const [bibleSearchLastQuery, setBibleSearchLastQuery] = useState('');
+  const [bibleSearchHits, setBibleSearchHits] = useState<BibleSearchHit[]>([]);
+  const [bibleSearchBusy, setBibleSearchBusy] = useState(false);
+
   // Modals
   const [songEditorState, setSongEditorState] = useState<{
     mode: 'new' | 'edit' | 'quick-import';
@@ -120,6 +143,8 @@ export const App: React.FC = () => {
     tab: SettingsTab;
   }>({ open: false, tab: 'library' });
   const [ipadModalOpen, setIpadModalOpen] = useState(false);
+  const [bibleBrowseOpen, setBibleBrowseOpen] = useState(false);
+  const [bibleImportOpen, setBibleImportOpen] = useState(false);
 
   const [toast, setToast] = useState<ToastState | null>(null);
   const toastTimer = useRef<number | null>(null);
@@ -137,6 +162,7 @@ export const App: React.FC = () => {
     backups: BackupEntry[];
     indexBuiltAt: string | null;
     indexSongCount: number;
+    bibles?: BibleTranslationSummary[];
   }) => {
     setSettings(snap.settings);
     setSongs(snap.songs);
@@ -144,6 +170,14 @@ export const App: React.FC = () => {
     setBackups(snap.backups);
     setIndexBuiltAt(snap.indexBuiltAt);
     setIndexSongCount(snap.indexSongCount);
+    if (Array.isArray(snap.bibles)) {
+      setBibles(snap.bibles);
+      setSelectedTranslationId((prev) => {
+        if (prev && snap.bibles!.some((b) => b.id === prev)) return prev;
+        const english = snap.bibles!.find((b) => b.language === 'en');
+        return english?.id || snap.bibles![0]?.id || '';
+      });
+    }
     setPreviewOutputId((prev) =>
       snap.settings.outputs.some((o) => o.id === prev)
         ? prev
@@ -382,19 +416,412 @@ export const App: React.FC = () => {
     [handleSaveSettingsPatch, settings],
   );
 
-  const canPrevSlide =
-    slides.length > 0 &&
-    !liveState.cleared &&
-    liveState.songId === selectedSong?.id &&
-    (liveState.activeSlideIndex ?? 0) > 0;
+  const getTranslationIdsForLookup = useCallback(
+    (primaryId: string): string[] => {
+      if (!primaryId) return [];
+      const primary = bibles.find((b) => b.id === primaryId);
+      const ids = [primaryId];
+      const seenLangs = new Set<string>(primary ? [primary.language] : []);
+      // Include one translation per additional language so toggling languages ON stays strictly synchronized
+      for (const b of bibles) {
+        if (b.id === primaryId || seenLangs.has(b.language)) continue;
+        seenLangs.add(b.language);
+        ids.push(b.id);
+      }
+      return ids;
+    },
+    [bibles],
+  );
 
-  const canNextSlide =
-    slides.length > 0 &&
-    (liveState.cleared ||
-      liveState.songId !== selectedSong?.id ||
-      (liveState.activeSlideIndex ?? -1) < slides.length - 1);
+  const handleRefreshBibles = useCallback(
+    async (selectId?: string) => {
+      const res = await getApi().listBibles();
+      if (!res.ok || !res.data) return;
+      const list = res.data;
+      setBibles(list);
+      if (selectId && list.some((b) => b.id === selectId)) {
+        const picked = list.find((b) => b.id === selectId)!;
+        setBrowseLanguage(picked.language);
+        setSelectedTranslationId(picked.id);
+      } else {
+        setSelectedTranslationId((prev) => {
+          if (prev && list.some((b) => b.id === prev)) return prev;
+          const eng = list.find((b) => b.language === 'en');
+          return eng?.id || list[0]?.id || '';
+        });
+      }
+    },
+    [],
+  );
+
+  const handleBrowseLanguageChange = useCallback(
+    (langCode: string) => {
+      setBrowseLanguage(langCode);
+      const candidates = langCode === 'all' ? bibles : bibles.filter((b) => b.language === langCode);
+      if (candidates.length > 0 && !candidates.some((b) => b.id === selectedTranslationId)) {
+        setSelectedTranslationId(candidates[0].id);
+      }
+    },
+    [bibles, selectedTranslationId],
+  );
+
+  const handleAddScriptureReference = useCallback(
+    async (refInput: string, overrideTranslationId?: string): Promise<boolean> => {
+      const primaryId =
+        overrideTranslationId && bibles.some((b) => b.id === overrideTranslationId)
+          ? overrideTranslationId
+          : selectedTranslationId || bibles[0]?.id || '';
+      if (!primaryId) {
+        showToast('No Bible translation installed. Click Import Bible… to add one.', 'error');
+        return false;
+      }
+      const lookupIds = getTranslationIdsForLookup(primaryId);
+      const res = await getApi().lookupPassage(refInput, lookupIds);
+      if (!res.ok || !res.data) {
+        showToast(res.error || `Could not find "${refInput}".`, 'error');
+        return false;
+      }
+      const { ref, passage } = res.data;
+      if (passage.cards.length === 0) {
+        const trans = bibles.find((b) => b.id === primaryId);
+        showToast(
+          `"${ref.displayRef}" is not in ${trans?.abbreviation || 'this translation'}. Import a full Bible file to browse all chapters.`,
+          'info',
+        );
+        return false;
+      }
+
+      const newBlock: ScripturePassageBlock = {
+        id: `blk-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        reference: ref.displayRef,
+        translationId: passage.primaryTranslationId,
+        translationAbbreviation: passage.primaryAbbreviation,
+        primaryLanguage: passage.primaryLanguage,
+        bookCode: ref.bookCode,
+        bookName: ref.bookName,
+        chapter: ref.chapter,
+        cards: passage.cards,
+        collapsed: false,
+      };
+      setScriptureBlocks((prev) => [newBlock, ...prev]);
+      return true;
+    },
+    [bibles, getTranslationIdsForLookup, selectedTranslationId, showToast],
+  );
+
+  const handleRunBibleSearch = useCallback(async (query: string) => {
+    const cleaned = query.trim();
+    if (!cleaned) {
+      setBibleSearchLastQuery('');
+      setBibleSearchHits([]);
+      return;
+    }
+    setBibleSearchBusy(true);
+    try {
+      const res = await getApi().searchBible(cleaned, { limit: 100 });
+      if (res.ok && res.data) {
+        setBibleSearchLastQuery(cleaned);
+        setBibleSearchHits(res.data);
+      } else {
+        showToast(res.error || 'Bible search failed.', 'error');
+      }
+    } finally {
+      setBibleSearchBusy(false);
+    }
+  }, [showToast]);
+
+  const buildScriptureSlide = useCallback(
+    (block: ScripturePassageBlock, card: BibleVerseCard, index: number): SongSlide => {
+      const shortRef = formatBibleRefLabel(card.bookName, card.chapter, card.startVerse, card.endVerse);
+      return {
+        slideKey: `${block.id}:${card.key}`,
+        index,
+        sectionId: card.key,
+        type: 'verse',
+        label: shortRef,
+        lyricsByLang: { ...card.textByLang },
+        reference: `${shortRef} (${block.translationAbbreviation})`,
+      };
+    },
+    [],
+  );
+
+  const handleVerseCardClick = useCallback(
+    (block: ScripturePassageBlock, card: BibleVerseCard, index: number) => {
+      const liveSongId = `scripture:${block.id}`;
+      const isAlreadyLive =
+        !liveState.cleared &&
+        liveState.songId === liveSongId &&
+        liveState.activeSlideIndex === index;
+
+      if (isAlreadyLive) {
+        void publishLive({
+          ...liveState,
+          activeSlideIndex: null,
+          slide: null,
+          cleared: true,
+          updatedAt: Date.now(),
+        });
+        return;
+      }
+
+      const slide = buildScriptureSlide(block, card, index);
+      void publishLive({
+        songId: liveSongId,
+        songTitle: block.reference,
+        playlistId: activePlaylistId,
+        playlistItemId: activePlaylistItemId,
+        activeSlideIndex: index,
+        totalSlides: block.cards.length,
+        slide,
+        cleared: false,
+        updatedAt: Date.now(),
+      });
+    },
+    [activePlaylistId, activePlaylistItemId, buildScriptureSlide, liveState, publishLive],
+  );
+
+  const handleAddAdjacentVerse = useCallback(
+    async (blockId: string, direction: 'prev' | 'next') => {
+      const block = scriptureBlocks.find((b) => b.id === blockId);
+      if (!block || block.cards.length === 0) return;
+      const targetVerse =
+        direction === 'prev'
+          ? block.cards[0].startVerse - 1
+          : block.cards[block.cards.length - 1].endVerse + 1;
+      if (targetVerse < 1) return;
+
+      const lookupIds = getTranslationIdsForLookup(block.translationId);
+      const refStr = `${block.bookName} ${block.chapter}:${targetVerse}`;
+      const res = await getApi().lookupPassage(refStr, lookupIds);
+      if (!res.ok || !res.data || res.data.passage.cards.length === 0) {
+        showToast(`Verse ${targetVerse} is not available in this translation.`, 'info');
+        return;
+      }
+      const newCard = res.data.passage.cards[0];
+      const nextCards = direction === 'prev' ? [newCard, ...block.cards] : [...block.cards, newCard];
+      setScriptureBlocks((prev) =>
+        prev.map((b) => {
+          if (b.id !== blockId) return b;
+          const cards = direction === 'prev' ? [newCard, ...b.cards] : [...b.cards, newCard];
+          const firstV = cards[0].startVerse;
+          const lastV = cards[cards.length - 1].endVerse;
+          return {
+            ...b,
+            cards,
+            reference: formatBibleRefLabel(b.bookName, b.chapter, firstV, lastV),
+          };
+        }),
+      );
+      if (!liveState.cleared && liveState.songId === `scripture:${blockId}` && liveState.activeSlideIndex !== null) {
+        const shiftedIndex = direction === 'prev' ? liveState.activeSlideIndex + 1 : liveState.activeSlideIndex;
+        void publishLive({
+          ...liveState,
+          activeSlideIndex: shiftedIndex,
+          totalSlides: nextCards.length,
+          updatedAt: Date.now(),
+        });
+      }
+    },
+    [getTranslationIdsForLookup, liveState, publishLive, scriptureBlocks, showToast],
+  );
+
+  const handleJoinWithNext = useCallback((blockId: string, cardIndex: number) => {
+    const block = scriptureBlocks.find((b) => b.id === blockId);
+    if (!block || cardIndex < 0 || cardIndex >= block.cards.length - 1) return;
+    const merged = mergeVerseCards(block.cards[cardIndex], block.cards[cardIndex + 1]);
+    const nextCards = [...block.cards];
+    nextCards.splice(cardIndex, 2, merged);
+    setScriptureBlocks((prev) =>
+      prev.map((b) => (b.id === blockId ? { ...b, cards: nextCards } : b)),
+    );
+    if (!liveState.cleared && liveState.songId === `scripture:${blockId}` && liveState.activeSlideIndex !== null) {
+      const idx = liveState.activeSlideIndex;
+      const nextIdx = idx > cardIndex ? idx - 1 : idx;
+      const slide = buildScriptureSlide({ ...block, cards: nextCards }, nextCards[nextIdx], nextIdx);
+      void publishLive({
+        ...liveState,
+        activeSlideIndex: nextIdx,
+        totalSlides: nextCards.length,
+        slide: idx === cardIndex || idx === cardIndex + 1 ? slide : liveState.slide,
+        updatedAt: Date.now(),
+      });
+    }
+  }, [buildScriptureSlide, liveState, publishLive, scriptureBlocks]);
+
+  const handleSplitCard = useCallback((blockId: string, cardIndex: number) => {
+    const block = scriptureBlocks.find((b) => b.id === blockId);
+    if (!block || cardIndex < 0 || cardIndex >= block.cards.length) return;
+    const parts = splitVerseCard(block.cards[cardIndex]);
+    if (parts.length <= 1) return;
+    const nextCards = [...block.cards];
+    nextCards.splice(cardIndex, 1, ...parts);
+    setScriptureBlocks((prev) =>
+      prev.map((b) => (b.id === blockId ? { ...b, cards: nextCards } : b)),
+    );
+    if (!liveState.cleared && liveState.songId === `scripture:${blockId}` && liveState.activeSlideIndex !== null) {
+      const idx = liveState.activeSlideIndex;
+      const nextIdx = idx > cardIndex ? idx + (parts.length - 1) : idx;
+      const slide = buildScriptureSlide({ ...block, cards: nextCards }, nextCards[nextIdx], nextIdx);
+      void publishLive({
+        ...liveState,
+        activeSlideIndex: nextIdx,
+        totalSlides: nextCards.length,
+        slide: idx === cardIndex ? slide : liveState.slide,
+        updatedAt: Date.now(),
+      });
+    }
+  }, [buildScriptureSlide, liveState, publishLive, scriptureBlocks]);
+
+  const handleRemoveVerseCard = useCallback((blockId: string, cardIndex: number) => {
+    const block = scriptureBlocks.find((b) => b.id === blockId);
+    if (!block) return;
+    const nextCards = block.cards.filter((_, i) => i !== cardIndex);
+    setScriptureBlocks((prev) =>
+      prev
+        .map((b) => {
+          if (b.id !== blockId) return b;
+          const cards = b.cards.filter((_, i) => i !== cardIndex);
+          if (cards.length === 0) return null;
+          return {
+            ...b,
+            cards,
+            reference: formatBibleRefLabel(
+              b.bookName,
+              b.chapter,
+              cards[0].startVerse,
+              cards[cards.length - 1].endVerse,
+            ),
+          };
+        })
+        .filter((b): b is ScripturePassageBlock => b !== null),
+    );
+    if (!liveState.cleared && liveState.songId === `scripture:${blockId}` && liveState.activeSlideIndex !== null) {
+      const idx = liveState.activeSlideIndex;
+      if (nextCards.length === 0 || idx === cardIndex) {
+        void publishLive({
+          ...liveState,
+          activeSlideIndex: null,
+          slide: null,
+          cleared: true,
+          updatedAt: Date.now(),
+        });
+      } else {
+        const nextIdx = idx > cardIndex ? idx - 1 : idx;
+        void publishLive({
+          ...liveState,
+          activeSlideIndex: nextIdx,
+          totalSlides: nextCards.length,
+          updatedAt: Date.now(),
+        });
+      }
+    }
+  }, [liveState, publishLive, scriptureBlocks]);
+
+  const handleMoveScriptureBlock = useCallback((blockId: string, direction: -1 | 1) => {
+    setScriptureBlocks((prev) => {
+      const idx = prev.findIndex((b) => b.id === blockId);
+      const target = idx + direction;
+      if (idx === -1 || target < 0 || target >= prev.length) return prev;
+      const copy = [...prev];
+      const [moved] = copy.splice(idx, 1);
+      copy.splice(target, 0, moved);
+      return copy;
+    });
+  }, []);
+
+  const handleAddScriptureBlockToPlaylist = async (block: ScripturePassageBlock) => {
+    const targetPl = playlists.find((p) => p.id === activePlaylistId);
+    if (!targetPl) {
+      setPlaylistModalOpen(true);
+      showToast('Create a playlist first, then add Scripture passages.', 'info');
+      return;
+    }
+    const updated: Playlist = {
+      ...targetPl,
+      items: [
+        ...targetPl.items,
+        {
+          id: `item-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+          songId: `scripture-${slugifySongId(block.reference, 'ref')}`,
+          title: `${block.reference} (${block.translationAbbreviation})`,
+          kind: 'scripture',
+          scriptureRef: block.reference,
+          translationId: block.translationId,
+        },
+      ],
+    };
+    await handleSavePlaylist(updated);
+    showToast(`Added "${block.reference}" to "${targetPl.name}".`, 'success');
+  };
+
+  const handleSelectPlaylistItem = useCallback(
+    async (playlistId: string, item: PlaylistItem) => {
+      setActivePlaylistId(playlistId);
+      setActivePlaylistItemId(item.id);
+      if (item.kind === 'scripture' && item.scriptureRef) {
+        setWorkspace('scripture');
+        await handleAddScriptureReference(item.scriptureRef, item.translationId);
+        return;
+      }
+      setWorkspace('show');
+      await handleSelectSong(item.songId, playlistId, item.id);
+    },
+    [handleAddScriptureReference, handleSelectSong],
+  );
+
+  // Determine whether live navigation steps through Scripture verses or Song slides
+  const liveScriptureBlock = useMemo(() => {
+    if (!liveState.songId || !liveState.songId.startsWith('scripture:')) return null;
+    const id = liveState.songId.slice('scripture:'.length);
+    return scriptureBlocks.find((b) => b.id === id) || null;
+  }, [liveState.songId, scriptureBlocks]);
+
+  const activeScriptureBlock =
+    workspace === 'scripture' ? liveScriptureBlock || scriptureBlocks[0] || null : null;
+
+  const canPrevSlide = activeScriptureBlock
+    ? activeScriptureBlock.cards.length > 0 &&
+      !liveState.cleared &&
+      liveState.songId === `scripture:${activeScriptureBlock.id}` &&
+      (liveState.activeSlideIndex ?? 0) > 0
+    : slides.length > 0 &&
+      !liveState.cleared &&
+      liveState.songId === selectedSong?.id &&
+      (liveState.activeSlideIndex ?? 0) > 0;
+
+  const canNextSlide = activeScriptureBlock
+    ? activeScriptureBlock.cards.length > 0 &&
+      (liveState.cleared ||
+        liveState.songId !== `scripture:${activeScriptureBlock.id}` ||
+        (liveState.activeSlideIndex ?? -1) < activeScriptureBlock.cards.length - 1)
+    : slides.length > 0 &&
+      (liveState.cleared ||
+        liveState.songId !== selectedSong?.id ||
+        (liveState.activeSlideIndex ?? -1) < slides.length - 1);
 
   const handlePrevSlide = useCallback(() => {
+    if (activeScriptureBlock) {
+      const liveId = `scripture:${activeScriptureBlock.id}`;
+      const currentIdx =
+        liveState.songId === liveId && !liveState.cleared ? liveState.activeSlideIndex ?? 0 : 0;
+      const nextIdx = Math.max(0, currentIdx - 1);
+      const card = activeScriptureBlock.cards[nextIdx];
+      if (!card) return;
+      void publishLive({
+        songId: liveId,
+        songTitle: activeScriptureBlock.reference,
+        playlistId: activePlaylistId,
+        playlistItemId: activePlaylistItemId,
+        activeSlideIndex: nextIdx,
+        totalSlides: activeScriptureBlock.cards.length,
+        slide: buildScriptureSlide(activeScriptureBlock, card, nextIdx),
+        cleared: false,
+        updatedAt: Date.now(),
+      });
+      return;
+    }
+
     if (!selectedSong || slides.length === 0) return;
     const currentIdx = liveState.songId === selectedSong.id && !liveState.cleared
       ? liveState.activeSlideIndex ?? 0
@@ -413,9 +840,30 @@ export const App: React.FC = () => {
       cleared: false,
       updatedAt: Date.now(),
     });
-  }, [activePlaylistId, activePlaylistItemId, liveState, publishLive, selectedSong, slides]);
+  }, [activePlaylistId, activePlaylistItemId, activeScriptureBlock, buildScriptureSlide, liveState, publishLive, selectedSong, slides]);
 
   const handleNextSlide = useCallback(() => {
+    if (activeScriptureBlock) {
+      const liveId = `scripture:${activeScriptureBlock.id}`;
+      const currentIdx =
+        liveState.songId === liveId && !liveState.cleared ? liveState.activeSlideIndex ?? -1 : -1;
+      const nextIdx = Math.min(activeScriptureBlock.cards.length - 1, currentIdx + 1);
+      const card = activeScriptureBlock.cards[nextIdx];
+      if (!card) return;
+      void publishLive({
+        songId: liveId,
+        songTitle: activeScriptureBlock.reference,
+        playlistId: activePlaylistId,
+        playlistItemId: activePlaylistItemId,
+        activeSlideIndex: nextIdx,
+        totalSlides: activeScriptureBlock.cards.length,
+        slide: buildScriptureSlide(activeScriptureBlock, card, nextIdx),
+        cleared: false,
+        updatedAt: Date.now(),
+      });
+      return;
+    }
+
     if (!selectedSong || slides.length === 0) return;
     const currentIdx = liveState.songId === selectedSong.id && !liveState.cleared
       ? liveState.activeSlideIndex ?? -1
@@ -434,7 +882,7 @@ export const App: React.FC = () => {
       cleared: false,
       updatedAt: Date.now(),
     });
-  }, [activePlaylistId, activePlaylistItemId, liveState, publishLive, selectedSong, slides]);
+  }, [activePlaylistId, activePlaylistItemId, activeScriptureBlock, buildScriptureSlide, liveState, publishLive, selectedSong, slides]);
 
   // Global keyboard navigation (disabled while typing or when any modal is open)
   const anyModalOpen =
@@ -442,11 +890,21 @@ export const App: React.FC = () => {
     playlistModalOpen ||
     displayModalState.open ||
     settingsModalState.open ||
-    ipadModalOpen;
+    ipadModalOpen ||
+    bibleBrowseOpen ||
+    bibleImportOpen;
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (anyModalOpen) return;
+
+      // Ctrl+F / Cmd+F in Scripture mode opens the Browse Bible picker
+      if (workspace === 'scripture' && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setBibleBrowseOpen(true);
+        return;
+      }
+
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
@@ -466,7 +924,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [anyModalOpen, handleClearLyrics, handleNextSlide, handlePrevSlide]);
+  }, [anyModalOpen, handleClearLyrics, handleNextSlide, handlePrevSlide, workspace]);
 
   // ---- Song CRUD handlers ----
   const handleSaveSong = async (song: Song, isNew: boolean) => {
@@ -666,8 +1124,9 @@ export const App: React.FC = () => {
     const res = await getApi().importLibraryZip();
     if (res.ok && res.data) {
       await refreshSnapshot(null);
+      const biblePart = res.data.biblesImported ? `, ${res.data.biblesImported} Bible(s)` : '';
       showToast(
-        `Imported ${res.data.songsImported} song(s) and ${res.data.playlistsImported} playlist(s). Safety backup saved.`,
+        `Imported ${res.data.songsImported} song(s), ${res.data.playlistsImported} playlist(s)${biblePart}. Safety backup saved.`,
         'success',
       );
     } else if (!res.ok) {
@@ -805,14 +1264,18 @@ export const App: React.FC = () => {
     settings.outputs.find((o) => o.id === previewOutputId) || settings.outputs[0];
   const previewLanguages =
     previewOutput && previewOutput.languages.length > 0 ? previewOutput.languages : ['en'];
+  const primaryBibleSummary =
+    bibles.find((b) => b.id === selectedTranslationId) || bibles[0] || null;
 
   return (
     <div className="app-shell">
       <TopBar
+        workspace={workspace}
         openOutputCount={openOutputIds.length}
         hasLiveSlide={!liveState.cleared && liveState.slide !== null}
         ipadServerRunning={ipadStatus.running}
         ipadConnectedClients={ipadStatus.connectedClients}
+        onSelectWorkspace={setWorkspace}
         onNewSong={() => setSongEditorState({ mode: 'new', song: createEmptySong('en') })}
         onQuickImport={() =>
           setSongEditorState({ mode: 'quick-import', song: createEmptySong('en') })
@@ -827,9 +1290,16 @@ export const App: React.FC = () => {
 
       <div className="console-body">
         <LeftRail
+          workspace={workspace}
           collapsed={settings.leftRailCollapsed}
           languages={settings.languages}
           outputs={settings.outputs}
+          bibles={bibles}
+          browseLanguage={browseLanguage}
+          selectedTranslationId={primaryBibleSummary?.id || ''}
+          onBrowseLanguageChange={handleBrowseLanguageChange}
+          onSelectedTranslationChange={setSelectedTranslationId}
+          onOpenBibleImport={() => setBibleImportOpen(true)}
           onToggleCollapse={() =>
             void handleSaveSettingsPatch({ leftRailCollapsed: !settings.leftRailCollapsed })
           }
@@ -850,7 +1320,10 @@ export const App: React.FC = () => {
             playlists={playlists}
             onSearchChange={setSearchQuery}
             onWebSearch={(q) => void handleWebSearch(q)}
-            onSelectSong={(id) => void handleSelectSong(id)}
+            onSelectSong={(id) => {
+              setWorkspace('show');
+              void handleSelectSong(id);
+            }}
             onEditSong={(id) => void handleEditSongById(id)}
             onAddSongToPlaylist={(id) => void handleAddSongToActivePlaylist(id)}
             onNewSong={() => setSongEditorState({ mode: 'new', song: createEmptySong('en') })}
@@ -859,25 +1332,73 @@ export const App: React.FC = () => {
             }
             onSelectPlaylist={(id) => setActivePlaylistId(id)}
             onManagePlaylists={() => setPlaylistModalOpen(true)}
-            onSelectPlaylistItem={(plId, itemId, songId) =>
-              void handleSelectSong(songId, plId, itemId)
-            }
+            onSelectPlaylistItem={(plId, item) => void handleSelectPlaylistItem(plId, item)}
             onMovePlaylistItem={(plId, idx, dir) => void handleMovePlaylistItem(plId, idx, dir)}
             onRemovePlaylistItem={(plId, itemId) => void handleRemovePlaylistItem(plId, itemId)}
           />
 
-          <SongGridView
-            song={selectedSong}
-            slides={slides}
-            groups={settings.groups}
-            languages={settings.languages}
-            previewLanguages={previewLanguages}
-            liveState={liveState}
-            onSlideClick={handleSlideClick}
-            onEditSong={(song) => setSongEditorState({ mode: 'edit', song })}
-            onDeleteSong={(song) => void handleDeleteSong(song)}
-            onNewSong={() => setSongEditorState({ mode: 'new', song: createEmptySong('en') })}
-          />
+          {workspace === 'scripture' ? (
+            <ScriptureView
+              primaryTranslation={primaryBibleSummary}
+              languages={settings.languages}
+              previewLanguages={previewLanguages}
+              blocks={scriptureBlocks}
+              liveState={liveState}
+              searchHits={bibleSearchHits}
+              searchQuery={bibleSearchQuery}
+              searchLastQuery={bibleSearchLastQuery}
+              searchBusy={bibleSearchBusy}
+              onSearchQueryChange={(q) => {
+                setBibleSearchQuery(q);
+                if (!q.trim()) {
+                  setBibleSearchLastQuery('');
+                  setBibleSearchHits([]);
+                }
+              }}
+              onRunKeywordSearch={(q) => void handleRunBibleSearch(q)}
+              onAddReference={(ref, transId) => handleAddScriptureReference(ref, transId)}
+              onOpenBrowse={() => setBibleBrowseOpen(true)}
+              onOpenImport={() => setBibleImportOpen(true)}
+              onToggleCollapseAll={() => {
+                const allCollapsed =
+                  scriptureBlocks.length > 0 && scriptureBlocks.every((b) => b.collapsed);
+                setScriptureBlocks((prev) =>
+                  prev.map((b) => ({ ...b, collapsed: !allCollapsed })),
+                );
+              }}
+              onToggleBlockCollapse={(blockId) =>
+                setScriptureBlocks((prev) =>
+                  prev.map((b) => (b.id === blockId ? { ...b, collapsed: !b.collapsed } : b)),
+                )
+              }
+              onMoveBlock={handleMoveScriptureBlock}
+              onRemoveBlock={(blockId) => {
+                if (liveState.songId === `scripture:${blockId}`) {
+                  handleClearLyrics();
+                }
+                setScriptureBlocks((prev) => prev.filter((b) => b.id !== blockId));
+              }}
+              onAddBlockToPlaylist={(block) => void handleAddScriptureBlockToPlaylist(block)}
+              onVerseCardClick={handleVerseCardClick}
+              onAddAdjacentVerse={(blockId, dir) => void handleAddAdjacentVerse(blockId, dir)}
+              onJoinWithNext={handleJoinWithNext}
+              onSplitCard={handleSplitCard}
+              onRemoveVerseCard={handleRemoveVerseCard}
+            />
+          ) : (
+            <SongGridView
+              song={selectedSong}
+              slides={slides}
+              groups={settings.groups}
+              languages={settings.languages}
+              previewLanguages={previewLanguages}
+              liveState={liveState}
+              onSlideClick={handleSlideClick}
+              onEditSong={(song) => setSongEditorState({ mode: 'edit', song })}
+              onDeleteSong={(song) => void handleDeleteSong(song)}
+              onNewSong={() => setSongEditorState({ mode: 'new', song: createEmptySong('en') })}
+            />
+          )}
         </div>
 
         <RightOutputRail
@@ -975,6 +1496,24 @@ export const App: React.FC = () => {
           onExportPdf={handleExportChordPdf}
           onExportOfflineHtml={handleExportOfflineHtml}
           onRefreshStatus={handleRefreshIpadStatus}
+        />
+      )}
+
+      {bibleBrowseOpen && (
+        <BibleBrowseModal
+          translation={primaryBibleSummary}
+          onClose={() => setBibleBrowseOpen(false)}
+          onSelectPassage={(ref) => void handleAddScriptureReference(ref)}
+        />
+      )}
+
+      {bibleImportOpen && (
+        <BibleImportModal
+          bibles={bibles}
+          languages={settings.languages}
+          onClose={() => setBibleImportOpen(false)}
+          onBiblesChanged={handleRefreshBibles}
+          onNotify={showToast}
         />
       )}
 

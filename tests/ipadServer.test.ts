@@ -383,4 +383,81 @@ describe('iPad Chord View HTTP/SSE Server', () => {
     await new Promise((r) => setTimeout(r, 40));
     expect(srv.getStatus().connectedClients).toBe(0);
   });
+
+  it('broadcasts Scripture reference and lyricsByLang cleanly without leaking song chord payloads', async () => {
+    const { server: srv } = startTestServer(null);
+    const status = await srv.start({ host: '127.0.0.1', port: 0 });
+
+    // Normal song slide must NOT emit lyricsByLang
+    srv.broadcastLiveState({
+      songId: 'amazing-grace',
+      songTitle: 'Amazing Grace',
+      playlistId: null,
+      playlistItemId: null,
+      activeSlideIndex: 0,
+      totalSlides: 1,
+      slide: {
+        slideKey: '0:v1',
+        index: 0,
+        sectionId: 'v1',
+        type: 'verse',
+        label: 'Verse 1',
+        lyricsByLang: { en: '[G]Amazing grace' },
+      },
+      cleared: false,
+      updatedAt: Date.now(),
+    });
+    const songState = JSON.parse((await rawRequest(status.port, 'GET', '/api/state')).body);
+    expect(songState.lyricsByLang).toBeUndefined();
+    expect(songState.reference).toBeUndefined();
+
+    // Live Scripture slide with scripture:* emits reference + lyricsByLang
+    srv.broadcastLiveState({
+      songId: 'scripture:blk-1',
+      songTitle: 'John 3:16',
+      playlistId: null,
+      playlistItemId: null,
+      activeSlideIndex: 0,
+      totalSlides: 1,
+      slide: {
+        slideKey: 'blk-1:JHN.3.16',
+        index: 0,
+        sectionId: 'JHN.3.16',
+        type: 'verse',
+        label: 'John 3:16',
+        reference: 'John 3:16 (KJV)',
+        lyricsByLang: { en: 'For God so loved the world.' },
+      },
+      cleared: false,
+      updatedAt: Date.now(),
+    });
+    const scrState = JSON.parse((await rawRequest(status.port, 'GET', '/api/state')).body);
+    expect(scrState.reference).toBe('John 3:16 (KJV)');
+    expect(scrState.lyricsByLang).toEqual({ en: 'For God so loved the world.' });
+
+    // Live Scripture slide with songId: null also emits reference + lyricsByLang
+    srv.broadcastLiveState({
+      songId: null,
+      songTitle: 'Psalm 23:1',
+      playlistId: null,
+      playlistItemId: null,
+      activeSlideIndex: 0,
+      totalSlides: 1,
+      slide: {
+        slideKey: 'blk-2:PSA.23.1',
+        index: 0,
+        sectionId: 'PSA.23.1',
+        type: 'verse',
+        label: 'Psalm 23:1',
+        reference: 'Psalm 23:1 (KJV)',
+        lyricsByLang: { en: 'The LORD is my shepherd.' },
+      },
+      cleared: false,
+      updatedAt: Date.now(),
+    });
+    const nullIdState = JSON.parse((await rawRequest(status.port, 'GET', '/api/state')).body);
+    expect(nullIdState.songId).toBeNull();
+    expect(nullIdState.reference).toBe('Psalm 23:1 (KJV)');
+    expect(nullIdState.lyricsByLang).toEqual({ en: 'The LORD is my shepherd.' });
+  });
 });

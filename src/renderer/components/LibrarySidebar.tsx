@@ -2,6 +2,7 @@ import React from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  BookOpen,
   ExternalLink,
   ListMusic,
   Pencil,
@@ -11,7 +12,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { Playlist, SearchResult } from '@shared/types';
+import type { Playlist, PlaylistItem, SearchResult } from '@shared/types';
 
 interface LibrarySidebarProps {
   totalSongs: number;
@@ -30,7 +31,7 @@ interface LibrarySidebarProps {
   onQuickImport: () => void;
   onSelectPlaylist: (playlistId: string | null) => void;
   onManagePlaylists: () => void;
-  onSelectPlaylistItem: (playlistId: string, itemId: string, songId: string) => void;
+  onSelectPlaylistItem: (playlistId: string, item: PlaylistItem) => void;
   onMovePlaylistItem: (playlistId: string, index: number, direction: -1 | 1) => void;
   onRemovePlaylistItem: (playlistId: string, itemId: string) => void;
 }
@@ -256,24 +257,33 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
           ) : (
             activePlaylist.items.map((item, idx) => {
               const isActiveItem = item.id === activePlaylistItemId;
+              const isScriptureItem = item.kind === 'scripture';
               return (
                 <div
                   key={item.id}
                   className={`list-item ${isActiveItem ? 'active' : ''}`}
                   role="button"
                   tabIndex={0}
-                  onClick={() => onSelectPlaylistItem(activePlaylist.id, item.id, item.songId)}
+                  onClick={() => onSelectPlaylistItem(activePlaylist.id, item)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
-                      onSelectPlaylistItem(activePlaylist.id, item.id, item.songId);
+                      onSelectPlaylistItem(activePlaylist.id, item);
                     }
                   }}
                 >
                   <div className="list-item-main">
-                    <span className="list-item-title">
-                      {idx + 1}. {item.title}
+                    <span className="list-item-title" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                      {isScriptureItem && <BookOpen size={12} color="var(--accent)" style={{ flexShrink: 0 }} />}
+                      <span>
+                        {idx + 1}. {item.title}
+                      </span>
                     </span>
+                    {isScriptureItem && (
+                      <span className="list-item-sub">
+                        Scripture{item.scriptureRef ? ` · ${item.scriptureRef}` : ''}
+                      </span>
+                    )}
                   </div>
                   <div
                     className="row-wrap"

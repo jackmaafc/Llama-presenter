@@ -1,6 +1,20 @@
 import fs from 'fs';
 import path from 'path';
 import {
+  buildPassageCards,
+  parseBibleReference,
+  searchBibleText,
+  slugifyBibleId,
+  toBibleSummary,
+  type BibleImportRequest,
+  type BiblePassage,
+  type BiblePassageRef,
+  type BibleSearchHit,
+  type BibleSearchOptions,
+  type BibleTranslation,
+  type BibleTranslationSummary,
+} from '../../src/shared/bible';
+import {
   getSongLanguages,
   parseChordPro,
   serializeChordPro,
@@ -8,6 +22,7 @@ import {
 } from '../../src/shared/chordpro';
 import { createDefaultSettings } from '../../src/shared/defaults';
 import { buildSearchIndex, searchIndex } from '../../src/shared/searchIndex';
+import { SEED_BIBLES } from '../../src/shared/seedBibles';
 import { SEED_SONGS } from '../../src/shared/seedSongs';
 import type {
   AppSettings,
@@ -25,7 +40,13 @@ import {
   parseAndValidateLibraryZip,
 } from '../../src/shared/zipHelper';
 import { writeFileAtomicSync } from './atomicFile';
-import { validatePlaylistInput, validateSettingsPatch } from './ipcValidation';
+import { readAndParseBibleFile, validateBibleTranslationJson } from './bibleParser';
+import {
+  validateBibleImportInput,
+  validateIdString,
+  validatePlaylistInput,
+  validateSettingsPatch,
+} from './ipcValidation';
 import { assertSafeFilename, resolveInsideRoot } from './security';
 
 const BACKUP_THROTTLE_MS = 5 * 60 * 1000; // 5 minutes between automatic edit backups
@@ -49,6 +70,7 @@ export class LibraryService {
   private libraryPath: string;
   private settings!: AppSettings;
   private searchIndexData: SearchIndexData | null = null;
+  private bibleCache = new Map<string, { mtimeMs: number; size: number; data: BibleTranslation }>();
   private lastAutoBackupAt = 0;
   private onLibraryPathChanged?: (newPath: string) => void;
 
@@ -67,6 +89,10 @@ export class LibraryService {
 
   getPlaylistsDir(): string {
     return resolveInsideRoot(this.libraryPath, 'playlists');
+  }
+
+  getBiblesDir(): string {
+    return resolveInsideRoot(this.libraryPath, 'bibles');
   }
 
   getBackupsDir(): string {
@@ -89,11 +115,13 @@ export class LibraryService {
   async initialize(options?: { createStartupBackup?: boolean }): Promise<LibrarySnapshot> {
     fs.mkdirSync(this.getSongsDir(), { recursive: true });
     fs.mkdirSync(this.getPlaylistsDir(), { recursive: true });
+    fs.mkdirSync(this.getBiblesDir(), { recursive: true });
     fs.mkdirSync(this.getBackupsDir(), { recursive: true });
     fs.mkdirSync(this.getCacheDir(), { recursive: true });
 
     this.settings = this.loadOrCreateSettings();
     this.seedStarterSongsIfEmpty();
+    this.seedStarterBiblesIfEmpty();
     this.loadOrRebuildSearchIndex();
 
     if (options?.createStartupBackup && this.settings.autoBackupEnabled) {
@@ -112,6 +140,7 @@ export class LibraryService {
     }
     this.libraryPath = resolved;
     this.searchIndexData = null;
+    this.bibleCache.clear();
     this.lastAutoBackupAt = 0;
     const snap = await this.initialize({ createStartupBackup: true });
     this.onLibraryPathChanged?.(resolved);
@@ -177,6 +206,23 @@ export class LibraryService {
     for (const seed of SEED_SONGS) {
       const target = resolveInsideRoot(songsDir, assertSafeFilename(seed.filename, '.cho'));
       writeFileAtomicSync(target, seed.content);
+    }
+    return true;
+  }
+
+  /** Seeds small public-domain starter Bible samples ONLY if `bibles/` has zero `.json` files. */
+  private seedStarterBiblesIfEmpty(): boolean {
+    const biblesDir = this.getBiblesDir();
+    const existing = fs
+      .readdirSync(biblesDir)
+      .filter((name) => name.toLowerCase().endsWith('.json') && !name.startsWith('.'));
+    if (existing.length > 0) {
+      return false;
+    }
+
+    for (const seed of SEED_BIBLES) {
+      const target = resolveInsideRoot(biblesDir, assertSafeFilename(seed.filename, '.json'));
+      writeFileAtomicSync(target, JSON.stringify(seed.data, null, 2));
     }
     return true;
   }
@@ -361,6 +407,149 @@ export class LibraryService {
     }
   }
 
+  // ---- Bibles ----
+
+  private loadAllBibles(): BibleTranslation[] {
+    const dir = this.getBiblesDir();
+    if (!fs.existsSync(dir)) return [];
+
+    const files = fs
+      .readdirSync(dir)
+      .filter((name) => name.toLowerCase().endsWith('.json') && !name.startsWith('.'))
+      .sort((a, b) => a.localeCompare(b));
+
+    const bibles: BibleTranslation[] = [];
+    const seenFiles = new Set<string>();
+    for (const file of files) {
+      seenFiles.add(file);
+      try {
+        const fullPath = resolveInsideRoot(dir, assertSafeFilename(file, '.json'));
+        const stat = fs.statSync(fullPath);
+        if (!stat.isFile()) continue;
+        const cached = this.bibleCache.get(file);
+        if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+          bibles.push(cached.data);
+          continue;
+        }
+        const raw = JSON.parse(fs.readFileSync(fullPath, 'utf8')) as unknown;
+        const validated = validateBibleTranslationJson(raw);
+        this.bibleCache.set(file, { mtimeMs: stat.mtimeMs, size: stat.size, data: validated });
+        bibles.push(validated);
+      } catch {
+        // Skip unreadable individual Bible JSON without breaking library load
+      }
+    }
+    for (const cachedFile of Array.from(this.bibleCache.keys())) {
+      if (!seenFiles.has(cachedFile)) this.bibleCache.delete(cachedFile);
+    }
+
+    bibles.sort((a, b) => {
+      // Keep English primary starter near top, then sort alphabetically by name
+      if (a.language === 'en' && b.language !== 'en') return -1;
+      if (b.language === 'en' && a.language !== 'en') return 1;
+      return a.name.localeCompare(b.name);
+    });
+    return bibles;
+  }
+
+  listBibles(): BibleTranslationSummary[] {
+    return this.loadAllBibles().map(toBibleSummary);
+  }
+
+  getBible(bibleId: string): BibleTranslation {
+    const safeId = validateIdString(bibleId, 'Bible ID');
+    const safeFile = assertSafeFilename(`${safeId}.json`, '.json');
+    const filePath = resolveInsideRoot(this.getBiblesDir(), safeFile);
+    if (!fs.existsSync(filePath)) {
+      throw new Error(`Bible translation "${bibleId}" was not found in your library folder.`);
+    }
+    const raw = JSON.parse(fs.readFileSync(filePath, 'utf8')) as unknown;
+    return validateBibleTranslationJson(raw);
+  }
+
+  async importBible(input: BibleImportRequest): Promise<BibleTranslationSummary> {
+    // Re-validate unconditionally on the backend (never trust caller or client validation)
+    const validated = validateBibleImportInput(input);
+    const { parsed } = readAndParseBibleFile(validated.filePath);
+
+    const biblesDir = this.getBiblesDir();
+    fs.mkdirSync(biblesDir, { recursive: true });
+
+    const baseId = slugifyBibleId(`${validated.abbreviation}-${validated.language}`, 'bible');
+    let id = baseId;
+    let counter = 2;
+    while (fs.existsSync(resolveInsideRoot(biblesDir, assertSafeFilename(`${id}.json`, '.json')))) {
+      id = `${baseId}-${counter}`;
+      counter += 1;
+    }
+
+    const translation: BibleTranslation = {
+      id,
+      name: validated.name,
+      abbreviation: validated.abbreviation,
+      language: validated.language,
+      licenceType: validated.licenceType,
+      licenceNote: validated.licenceNote,
+      licenceConfirmed: true,
+      sourceFormat: parsed.format,
+      description: validated.description || parsed.description || undefined,
+      isSample: false,
+      books: parsed.books,
+      importedAt: new Date().toISOString(),
+    };
+
+    const targetPath = resolveInsideRoot(biblesDir, assertSafeFilename(`${id}.json`, '.json'));
+    // Write compact JSON so full 66-book Bibles stay small and fast to back up and load
+    writeFileAtomicSync(targetPath, JSON.stringify(translation));
+    this.bibleCache.delete(`${id}.json`);
+    await this.maybeAutoBackup();
+
+    return toBibleSummary(translation);
+  }
+
+  async deleteBible(bibleId: string): Promise<void> {
+    const safeId = validateIdString(bibleId, 'Bible ID');
+    const safeFile = assertSafeFilename(`${safeId}.json`, '.json');
+    const targetPath = resolveInsideRoot(this.getBiblesDir(), safeFile);
+    if (!fs.existsSync(targetPath)) {
+      throw new Error(`Bible translation "${bibleId}" does not exist.`);
+    }
+    fs.unlinkSync(targetPath);
+    this.bibleCache.delete(safeFile);
+    await this.maybeAutoBackup();
+  }
+
+  searchBible(query: string, options?: BibleSearchOptions): BibleSearchHit[] {
+    const bibles = this.loadAllBibles();
+    return searchBibleText(bibles, query, options);
+  }
+
+  lookupPassage(
+    refInput: string,
+    translationIds: string[],
+  ): { ref: BiblePassageRef; passage: BiblePassage } | null {
+    const parsedRef = parseBibleReference(refInput);
+    if (!parsedRef) {
+      throw new Error(`Could not understand reference "${refInput}". Try formats like "John 3:16", "Psalm 23", or "Romans 8:28-39".`);
+    }
+    if (!translationIds || translationIds.length === 0) {
+      throw new Error('Please choose a Bible translation first.');
+    }
+
+    const primary = this.getBible(translationIds[0]);
+    const secondaries: BibleTranslation[] = [];
+    for (const id of translationIds.slice(1)) {
+      try {
+        secondaries.push(this.getBible(id));
+      } catch {
+        // Ignore missing optional secondary translation
+      }
+    }
+
+    const passage = buildPassageCards(primary, secondaries, parsedRef);
+    return { ref: passage.ref, passage };
+  }
+
   // ---- Backups & ZIP Export/Import ----
 
   private collectArchiveFiles(options?: { stripPinHash?: boolean }): Array<{ path: string; content: string }> {
@@ -388,6 +577,20 @@ export class LibraryService {
         if (fs.statSync(fullPath).isFile()) {
           files.push({
             path: `playlists/${name}`,
+            content: fs.readFileSync(fullPath, 'utf8'),
+          });
+        }
+      }
+    }
+
+    const biblesDir = this.getBiblesDir();
+    if (fs.existsSync(biblesDir)) {
+      for (const name of fs.readdirSync(biblesDir)) {
+        if (!name.toLowerCase().endsWith('.json') || name.startsWith('.')) continue;
+        const fullPath = resolveInsideRoot(biblesDir, assertSafeFilename(name, '.json'));
+        if (fs.statSync(fullPath).isFile()) {
+          files.push({
+            path: `bibles/${name}`,
             content: fs.readFileSync(fullPath, 'utf8'),
           });
         }
@@ -520,6 +723,7 @@ export class LibraryService {
 
     let songsImported = 0;
     let playlistsImported = 0;
+    let biblesImported = 0;
     let settingsRestored = false;
     const warnings = [...validated.warnings];
 
@@ -537,6 +741,20 @@ export class LibraryService {
           playlistsImported += 1;
         } catch {
           warnings.push(`Skipped invalid playlist JSON: ${file.path}`);
+        }
+      } else if (file.path.startsWith('bibles/') && file.path.endsWith('.json')) {
+        try {
+          const parsedBible = JSON.parse(file.content) as unknown;
+          const validatedBible = validateBibleTranslationJson(parsedBible);
+          if (safetyReason !== 'pre-restore' && !validatedBible.licenceConfirmed) {
+            warnings.push(`Skipped unconfirmed Bible JSON (licence confirmation required): ${file.path}`);
+            continue;
+          }
+          writeFileAtomicSync(targetPath, JSON.stringify(validatedBible));
+          this.bibleCache.delete(path.basename(file.path));
+          biblesImported += 1;
+        } catch {
+          warnings.push(`Skipped invalid Bible JSON: ${file.path}`);
         }
       } else if (file.path === 'settings.json') {
         try {
@@ -568,6 +786,7 @@ export class LibraryService {
     return {
       songsImported,
       playlistsImported,
+      biblesImported,
       settingsRestored,
       safetyBackupFile: safety.filename,
       warnings,
@@ -605,6 +824,7 @@ export class LibraryService {
       backups: this.listBackups(),
       indexBuiltAt: this.searchIndexData?.builtAt ?? null,
       indexSongCount: this.searchIndexData?.songCount ?? 0,
+      bibles: this.listBibles(),
     };
   }
 }

@@ -11,6 +11,8 @@ interface SlideTextViewProps {
   align?: 'center' | 'left';
   mode: 'card' | 'preview' | 'projector';
   baseFontSizePx?: number;
+  /** Optional Scripture reference caption rendered cleanly below the verse text */
+  reference?: string;
 }
 
 /**
@@ -25,6 +27,7 @@ export const SlideTextView: React.FC<SlideTextViewProps> = ({
   align = 'center',
   mode,
   baseFontSizePx,
+  reference,
 }) => {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const [fitRatio, setFitRatio] = useState(1);
@@ -41,7 +44,7 @@ export const SlideTextView: React.FC<SlideTextViewProps> = ({
       : Object.keys(lyricsByLang).filter((code) => lyricsByLang[code]?.trim()).slice(0, 1);
 
   const shouldAutoFit = mode === 'projector' || mode === 'preview';
-  const fitKey = `${mode}|${baseFontSizePx ?? ''}|${showChords}|${finalLangs.join(',')}|${finalLangs.map((c) => lyricsByLang[c] || '').join('\n')}`;
+  const fitKey = `${mode}|${baseFontSizePx ?? ''}|${showChords}|${reference ?? ''}|${finalLangs.join(',')}|${finalLangs.map((c) => lyricsByLang[c] || '').join('\n')}`;
 
   // Reset ratio when content or target size changes, then shrink just enough to prevent clipping.
   useLayoutEffect(() => {
@@ -154,6 +157,19 @@ export const SlideTextView: React.FC<SlideTextViewProps> = ({
           </div>
         );
       })}
+      {reference && (
+        <div
+          className={isProjector ? 'projector-scripture-ref' : 'slide-scripture-ref'}
+          style={{
+            fontSize: baseFontSizePx
+              ? `${Math.max(mode === 'preview' ? 6 : 12, baseFontSizePx * 0.44 * (shouldAutoFit ? fitRatio : 1)).toFixed(1)}px`
+              : undefined,
+            textAlign: align,
+          }}
+        >
+          {reference}
+        </div>
+      )}
     </div>
   );
 };

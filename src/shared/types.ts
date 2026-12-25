@@ -69,6 +69,8 @@ export interface SongSlide {
   type: SectionType;
   label: string;
   lyricsByLang: Record<string, string>;
+  /** Optional Scripture reference caption (e.g. "John 3:16 (KJV Sample)") */
+  reference?: string;
 }
 
 export interface SongGroup {
@@ -115,6 +117,12 @@ export interface PlaylistItem {
   songId: string;
   /** Cached display title so missing song files still show clearly */
   title: string;
+  /** Optional item kind; omitted items from Phase 1 default to 'song' */
+  kind?: 'song' | 'scripture';
+  /** Optional Scripture reference when kind === 'scripture' (e.g. "John 3:16-18") */
+  scriptureRef?: string;
+  /** Optional Bible translation ID when kind === 'scripture' */
+  translationId?: string;
 }
 
 export interface Playlist {
@@ -155,6 +163,10 @@ export interface IpadLiveState {
   sectionId: string | null;
   totalSlides: number;
   cleared: boolean;
+  /** Optional Scripture reference caption when presenting a Bible verse */
+  reference?: string;
+  /** Optional verse text by language when presenting a Scripture slide */
+  lyricsByLang?: Record<string, string>;
   updatedAt: number;
 }
 
@@ -256,11 +268,13 @@ export interface LibrarySnapshot {
   backups: BackupEntry[];
   indexBuiltAt: string | null;
   indexSongCount: number;
+  bibles?: import('./bible').BibleTranslationSummary[];
 }
 
 export interface ZipImportReport {
   songsImported: number;
   playlistsImported: number;
+  biblesImported?: number;
   settingsRestored: boolean;
   safetyBackupFile: string | null;
   warnings: string[];

@@ -13,10 +13,14 @@ import type {
   Song,
 } from '../src/shared/types';
 import { writeFileAtomicSync } from './services/atomicFile';
+import { previewBibleFile } from './services/bibleParser';
 import { exportChordPdfBytes, exportOfflineHtmlSongbook } from './services/chordExport';
 import { DisplayService } from './services/displayService';
 import { IpadServer } from './services/ipadServer';
 import {
+  validateBibleImportInput,
+  validateBibleLookupInput,
+  validateBibleSearchOptions,
   validateBindHost,
   validateExportScope,
   validateIdString,
@@ -35,6 +39,8 @@ let mainWindow: BrowserWindow | null = null;
 let libraryService: LibraryService | null = null;
 let displayService: DisplayService | null = null;
 let ipadServer: IpadServer | null = null;
+/** Tracks absolute file paths explicitly picked by the user via the Bible open dialog. */
+const approvedBibleImportPaths = new Set<string>();
 
 /** Removes the scrypt PIN hash before sending settings to any renderer/projector window. */
 function sanitizeSettingsForRenderer(settings: AppSettings): AppSettings {
@@ -381,6 +387,87 @@ function registerIpcHandlers(): void {
       const url = buildWebLyricsSearchUrl(validateQueryString(rawQuery));
       const safeUrl = validateExternalHttpsUrl(url);
       await shell.openExternal(safeUrl);
+    }),
+  );
+
+  ipcMain.handle('external:open-url', (_event, rawUrl: unknown) =>
+    wrapIpc(async () => {
+      if (typeof rawUrl !== 'string') throw new Error('Invalid URL.');
+      const safeUrl = validateExternalHttpsUrl(rawUrl);
+      await shell.openExternal(safeUrl);
+    }),
+  );
+
+  // ---- Bibles & Scripture (Phase 3) ----
+
+  ipcMain.handle('bible:list', () => wrapIpc(() => libraryService!.listBibles()));
+
+  ipcMain.handle('bible:get', (_event, rawId: unknown) =>
+    wrapIpc(() => {
+      const bibleId = validateIdString(rawId, 'Bible ID');
+      return libraryService!.getBible(bibleId);
+    }),
+  );
+
+  ipcMain.handle('bible:lookup', (_event, payload: unknown) =>
+    wrapIpc(() => {
+      const { ref, translationIds } = validateBibleLookupInput(payload);
+      return libraryService!.lookupPassage(ref, translationIds);
+    }),
+  );
+
+  ipcMain.handle('bible:search', (_event, payload: unknown) =>
+    wrapIpc(() => {
+      const rawObj = typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : {};
+      const query = validateQueryString(rawObj.query);
+      const options = validateBibleSearchOptions(rawObj.options);
+      return libraryService!.searchBible(query, options);
+    }),
+  );
+
+  ipcMain.handle('bible:chooseAndPreviewFile', () =>
+    wrapIpc(async () => {
+      if (!mainWindow) return null;
+      const result = await dialog.showOpenDialog(mainWindow, {
+        title: 'Choose a Bible File to Preview (Zefania / OSIS / OpenSong / USFM / JSON)',
+        filters: [
+          { name: 'Bible Files', extensions: ['xml', 'usfm', 'sfm', 'json', 'txt'] },
+          { name: 'All Files', extensions: ['*'] },
+        ],
+        properties: ['openFile'],
+      });
+      if (result.canceled || result.filePaths.length === 0) return null;
+      const chosenPath = path.resolve(result.filePaths[0]);
+      const preview = previewBibleFile(chosenPath);
+      approvedBibleImportPaths.clear();
+      approvedBibleImportPaths.add(chosenPath);
+      return preview;
+    }),
+  );
+
+  ipcMain.handle('bible:importConfirmed', (_event, payload: unknown) =>
+    wrapIpc(async () => {
+      // Strictly enforce licence confirmation & required fields on the backend
+      const validated = validateBibleImportInput(payload);
+      const resolvedPath = path.resolve(validated.filePath);
+      if (!approvedBibleImportPaths.has(resolvedPath)) {
+        throw new Error(
+          'Import rejected: please select and preview the Bible file using the Choose Bible File button first.',
+        );
+      }
+      const summary = await libraryService!.importBible({
+        ...validated,
+        filePath: resolvedPath,
+      });
+      approvedBibleImportPaths.delete(resolvedPath);
+      return summary;
+    }),
+  );
+
+  ipcMain.handle('bible:delete', (_event, rawId: unknown) =>
+    wrapIpc(async () => {
+      const bibleId = validateIdString(rawId, 'Bible ID');
+      await libraryService!.deleteBible(bibleId);
     }),
   );
 

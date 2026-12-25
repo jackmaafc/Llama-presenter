@@ -115,6 +115,7 @@ export const RightOutputRail: React.FC<RightOutputRailProps> = ({
                 align={previewOutput.textAlign}
                 mode="preview"
                 baseFontSizePx={Math.round(13 * previewOutput.fontScale)}
+                reference={liveState.slide.reference}
               />
             )}
           </div>
