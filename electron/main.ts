@@ -2,25 +2,95 @@ import { app, BrowserWindow, dialog, ipcMain, screen, session, shell } from 'ele
 import fs from 'fs';
 import path from 'path';
 import { pathToFileURL } from 'url';
-import { APP_VERSION } from '../src/shared/defaults';
+import { APP_VERSION, DEFAULT_IPAD_PORT } from '../src/shared/defaults';
 import { buildWebLyricsSearchUrl } from '../src/shared/searchIndex';
-import type { OperationResult } from '../src/shared/types';
+import type {
+  AppSettings,
+  IpadOfflineScope,
+  LibrarySnapshot,
+  OperationResult,
+  Playlist,
+  Song,
+} from '../src/shared/types';
 import { writeFileAtomicSync } from './services/atomicFile';
+import { exportChordPdfBytes, exportOfflineHtmlSongbook } from './services/chordExport';
 import { DisplayService } from './services/displayService';
+import { IpadServer } from './services/ipadServer';
 import {
+  validateBindHost,
+  validateExportScope,
   validateIdString,
   validateLiveStateInput,
   validatePlaylistInput,
+  validatePort,
   validateQueryString,
   validateSettingsPatch,
   validateSongInput,
 } from './services/ipcValidation';
 import { LibraryService } from './services/libraryService';
+import { generateRandomPin, hashPin, validatePinFormat } from './services/pinAuth';
 import { assertSafeFilename, validateExternalHttpsUrl } from './services/security';
 
 let mainWindow: BrowserWindow | null = null;
 let libraryService: LibraryService | null = null;
 let displayService: DisplayService | null = null;
+let ipadServer: IpadServer | null = null;
+
+/** Removes the scrypt PIN hash before sending settings to any renderer/projector window. */
+function sanitizeSettingsForRenderer(settings: AppSettings): AppSettings {
+  const { ipadPinHash: _omitted, ...safe } = settings;
+  return safe;
+}
+
+function sanitizeSnapshotForRenderer(snapshot: LibrarySnapshot): LibrarySnapshot {
+  return {
+    ...snapshot,
+    settings: sanitizeSettingsForRenderer(snapshot.settings),
+  };
+}
+
+function getIpadWebDir(): string {
+  const compiledWeb = path.join(__dirname, 'web');
+  if (fs.existsSync(path.join(compiledWeb, 'ipad.html'))) {
+    return compiledWeb;
+  }
+  return path.join(__dirname, '..', '..', 'electron', 'web');
+}
+
+function resolveSongsForExport(
+  scope: IpadOfflineScope,
+  rawSongId: unknown,
+  rawPlaylistId: unknown,
+): { songs: Song[]; playlists: Playlist[]; label: string } {
+  const allSongs = libraryService!.loadAllSongs();
+  const allPlaylists = libraryService!.listPlaylists();
+
+  if (scope === 'current-song') {
+    const songId = validateIdString(rawSongId, 'song ID');
+    const song = libraryService!.getSong(songId);
+    return { songs: [song], playlists: [], label: song.title };
+  }
+
+  if (scope === 'active-playlist') {
+    const playlistId = validateIdString(rawPlaylistId, 'playlist ID');
+    const pl = allPlaylists.find((p) => p.id === playlistId);
+    if (!pl) {
+      throw new Error('The selected playlist could not be found.');
+    }
+    const byId = new Map(allSongs.map((s) => [s.id, s]));
+    const ordered: Song[] = [];
+    for (const item of pl.items) {
+      const found = byId.get(item.songId);
+      if (found) ordered.push(found);
+    }
+    if (ordered.length === 0) {
+      throw new Error(`Playlist "${pl.name}" does not contain any existing songs.`);
+    }
+    return { songs: ordered, playlists: [pl], label: pl.name };
+  }
+
+  return { songs: allSongs, playlists: allPlaylists, label: 'ChurchDesk Songbook' };
+}
 
 interface BootstrapConfig {
   libraryPath: string;
@@ -148,7 +218,9 @@ function registerIpcHandlers(): void {
     })),
   );
 
-  ipcMain.handle('library:snapshot', () => wrapIpc(() => libraryService!.getSnapshot()));
+  ipcMain.handle('library:snapshot', () =>
+    wrapIpc(() => sanitizeSnapshotForRenderer(libraryService!.getSnapshot())),
+  );
 
   ipcMain.handle('song:get', (_event, rawId: unknown) =>
     wrapIpc(() => {
@@ -162,7 +234,9 @@ function registerIpcHandlers(): void {
       const rawObj = typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : {};
       const song = validateSongInput(rawObj.song);
       const isNew = Boolean(rawObj.isNew);
-      return libraryService!.saveSong(song, { isNew });
+      const saved = await libraryService!.saveSong(song, { isNew });
+      ipadServer?.broadcastLibraryUpdated();
+      return saved;
     }),
   );
 
@@ -170,6 +244,7 @@ function registerIpcHandlers(): void {
     wrapIpc(async () => {
       const songId = validateIdString(rawId, 'song ID');
       await libraryService!.deleteSong(songId);
+      ipadServer?.broadcastLibraryUpdated();
     }),
   );
 
@@ -187,7 +262,9 @@ function registerIpcHandlers(): void {
   ipcMain.handle('playlist:save', (_event, rawPlaylist: unknown) =>
     wrapIpc(async () => {
       const playlist = validatePlaylistInput(rawPlaylist);
-      return libraryService!.savePlaylist(playlist);
+      const saved = await libraryService!.savePlaylist(playlist);
+      ipadServer?.broadcastLibraryUpdated();
+      return saved;
     }),
   );
 
@@ -195,18 +272,22 @@ function registerIpcHandlers(): void {
     wrapIpc(async () => {
       const playlistId = validateIdString(rawId, 'playlist ID');
       await libraryService!.deletePlaylist(playlistId);
+      ipadServer?.broadcastLibraryUpdated();
     }),
   );
 
-  ipcMain.handle('settings:get', () => wrapIpc(() => libraryService!.getSettings()));
+  ipcMain.handle('settings:get', () =>
+    wrapIpc(() => sanitizeSettingsForRenderer(libraryService!.getSettings())),
+  );
 
   ipcMain.handle('settings:save', (_event, rawPatch: unknown) =>
     wrapIpc(() => {
       const next = validateSettingsPatch(libraryService!.getSettings(), rawPatch);
       const saved = libraryService!.saveSettings(next);
-      displayService?.broadcastSettings(saved);
-      displayService?.syncOutputsWithSettings(saved);
-      return saved;
+      const safe = sanitizeSettingsForRenderer(saved);
+      displayService?.broadcastSettings(safe);
+      displayService?.syncOutputsWithSettings(safe);
+      return safe;
     }),
   );
 
@@ -231,8 +312,11 @@ function registerIpcHandlers(): void {
       if (result.canceled || result.filePaths.length === 0) return null;
       const newPath = result.filePaths[0];
       const snap = await libraryService!.switchLibraryPath(newPath);
-      displayService?.broadcastSettings(snap.settings);
-      return snap;
+      const safeSnap = sanitizeSnapshotForRenderer(snap);
+      displayService?.broadcastSettings(safeSnap.settings);
+      ipadServer?.notifyPinChanged();
+      ipadServer?.broadcastLibraryUpdated();
+      return safeSnap;
     }),
   );
 
@@ -262,8 +346,14 @@ function registerIpcHandlers(): void {
         properties: ['openFile'],
       });
       if (result.canceled || result.filePaths.length === 0) return null;
+      const prevPinHash = libraryService!.getSettings().ipadPinHash ?? null;
       const report = await libraryService!.importLibraryFromZipPath(result.filePaths[0]);
-      displayService?.broadcastSettings(libraryService!.getSettings());
+      const nextSettings = libraryService!.getSettings();
+      displayService?.broadcastSettings(sanitizeSettingsForRenderer(nextSettings));
+      if ((nextSettings.ipadPinHash ?? null) !== prevPinHash) {
+        ipadServer?.notifyPinChanged();
+      }
+      ipadServer?.broadcastLibraryUpdated();
       return report;
     }),
   );
@@ -274,8 +364,14 @@ function registerIpcHandlers(): void {
     wrapIpc(async () => {
       if (typeof rawFilename !== 'string') throw new Error('Invalid backup filename.');
       const safeName = assertSafeFilename(rawFilename, '.zip');
+      const prevPinHash = libraryService!.getSettings().ipadPinHash ?? null;
       const report = await libraryService!.restoreBackup(safeName);
-      displayService?.broadcastSettings(libraryService!.getSettings());
+      const nextSettings = libraryService!.getSettings();
+      displayService?.broadcastSettings(sanitizeSettingsForRenderer(nextSettings));
+      if ((nextSettings.ipadPinHash ?? null) !== prevPinHash) {
+        ipadServer?.notifyPinChanged();
+      }
+      ipadServer?.broadcastLibraryUpdated();
       return report;
     }),
   );
@@ -302,7 +398,7 @@ function registerIpcHandlers(): void {
       if (!output) {
         throw new Error('That output screen no longer exists.');
       }
-      displayService!.broadcastSettings(libraryService!.getSettings());
+      displayService!.broadcastSettings(sanitizeSettingsForRenderer(libraryService!.getSettings()));
       displayService!.openOutputWindow(output, forcePreview);
     }),
   );
@@ -330,10 +426,120 @@ function registerIpcHandlers(): void {
     wrapIpc(() => {
       const state = validateLiveStateInput(rawState);
       displayService!.broadcastLiveState(state);
+      ipadServer?.broadcastLiveState(state);
     }),
   );
 
   ipcMain.handle('live:get', () => wrapIpc(() => displayService!.getLastLiveState()));
+
+  // ---- iPad Chord View (Phase 2) ----
+
+  ipcMain.handle('ipad:status', () => wrapIpc(() => ipadServer!.getStatus()));
+
+  ipcMain.handle('ipad:start', (_event, payload: unknown) =>
+    wrapIpc(async () => {
+      const rawObj = typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : {};
+      const host = validateBindHost(rawObj.host);
+      const currentSettings = libraryService!.getSettings();
+      const port = validatePort(rawObj.port, currentSettings.ipadServerPort || DEFAULT_IPAD_PORT);
+      const status = await ipadServer!.start({ host, port });
+      if (port !== currentSettings.ipadServerPort) {
+        libraryService!.saveSettings({ ...currentSettings, ipadServerPort: port });
+      }
+      return status;
+    }),
+  );
+
+  ipcMain.handle('ipad:stop', () => wrapIpc(() => ipadServer!.stop()));
+
+  ipcMain.handle('ipad:setPin', (_event, payload: unknown) =>
+    wrapIpc(() => {
+      const rawObj = typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : {};
+      const shouldGenerate = Boolean(rawObj.generateRandom);
+      const rawPin = shouldGenerate ? generateRandomPin(6) : String(rawObj.pin ?? '');
+      const validPin = validatePinFormat(rawPin);
+      const pinHash = hashPin(validPin);
+      const current = libraryService!.getSettings();
+      libraryService!.saveSettings({ ...current, ipadPinHash: pinHash });
+      ipadServer?.notifyPinChanged();
+      return {
+        hasPin: true,
+        ...(shouldGenerate ? { generatedPin: validPin } : {}),
+      };
+    }),
+  );
+
+  ipcMain.handle('ipad:clearPin', () =>
+    wrapIpc(() => {
+      const current = libraryService!.getSettings();
+      libraryService!.saveSettings({ ...current, ipadPinHash: null });
+      ipadServer?.notifyPinChanged();
+      return { hasPin: false };
+    }),
+  );
+
+  ipcMain.handle('ipad:exportPdf', (_event, payload: unknown) =>
+    wrapIpc(async () => {
+      if (!mainWindow) return null;
+      const rawObj = typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : {};
+      const scope = validateExportScope(rawObj.scope);
+      const { songs, label } = resolveSongsForExport(scope, rawObj.songId, rawObj.playlistId);
+      const stamp = new Date().toISOString().slice(0, 10);
+      const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'chords';
+      const saveResult = await dialog.showSaveDialog(mainWindow, {
+        title: 'Export Printable Chord Sheet PDF',
+        defaultPath: path.join(app.getPath('documents'), `ChurchDesk-${slug}-${stamp}.pdf`),
+        filters: [{ name: 'PDF Document', extensions: ['pdf'] }],
+      });
+      if (saveResult.canceled || !saveResult.filePath) return null;
+      const outPath = saveResult.filePath.toLowerCase().endsWith('.pdf')
+        ? saveResult.filePath
+        : `${saveResult.filePath}.pdf`;
+
+      const pdfResult = await exportChordPdfBytes(songs, {
+        title: label,
+        showChords: true,
+      });
+      fs.writeFileSync(outPath, pdfResult.bytes);
+      return {
+        filePath: outPath,
+        songCount: pdfResult.songCount,
+        warnings: pdfResult.warnings,
+      };
+    }),
+  );
+
+  ipcMain.handle('ipad:exportOfflineHtml', (_event, payload: unknown) =>
+    wrapIpc(async () => {
+      if (!mainWindow) return null;
+      const rawObj = typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : {};
+      const scope = validateExportScope(rawObj.scope);
+      const { songs, playlists, label } = resolveSongsForExport(scope, rawObj.songId, rawObj.playlistId);
+      const stamp = new Date().toISOString().slice(0, 10);
+      const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'songbook';
+      const saveResult = await dialog.showSaveDialog(mainWindow, {
+        title: 'Export Offline HTML Songbook',
+        defaultPath: path.join(app.getPath('documents'), `ChurchDesk-${slug}-${stamp}.html`),
+        filters: [{ name: 'HTML File', extensions: ['html'] }],
+      });
+      if (saveResult.canceled || !saveResult.filePath) return null;
+      const outPath = saveResult.filePath.toLowerCase().endsWith('.html')
+        ? saveResult.filePath
+        : `${saveResult.filePath}.html`;
+
+      const html = exportOfflineHtmlSongbook(songs, playlists, {
+        title: label,
+        languages: libraryService!.getSettings().languages,
+        defaultLang: 'en',
+      });
+      writeFileAtomicSync(outPath, html);
+      return {
+        filePath: outPath,
+        songCount: songs.length,
+        warnings: [],
+      };
+    }),
+  );
 }
 
 const gotLock = app.requestSingleInstanceLock();
@@ -367,7 +573,23 @@ if (!gotLock) {
         }
       },
     });
-    displayService.broadcastSettings(snapshot.settings);
+    displayService.broadcastSettings(sanitizeSettingsForRenderer(snapshot.settings));
+
+    ipadServer = new IpadServer({
+      webRootDir: getIpadWebDir(),
+      fontsAssetsDir: path.join(getDistDir(), 'assets'),
+      getSongs: () => libraryService!.loadAllSongs(),
+      getSong: (songId) => libraryService!.getSong(songId),
+      getPlaylists: () => libraryService!.listPlaylists(),
+      getLanguages: () => libraryService!.getSettings().languages,
+      getPinHash: () => libraryService!.getSettings().ipadPinHash,
+      onStatusChanged: (status) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('ipad:status-changed', status);
+        }
+      },
+    });
+    ipadServer.broadcastLiveState(displayService.getLastLiveState());
 
     const notifyDisplays = () => {
       if (mainWindow && !mainWindow.isDestroyed() && displayService) {
@@ -386,6 +608,14 @@ if (!gotLock) {
         mainWindow = createMainWindow();
       }
     });
+  });
+
+  app.on('before-quit', () => {
+    void ipadServer?.stop();
+  });
+
+  app.on('will-quit', () => {
+    void ipadServer?.stop();
   });
 
   app.on('window-all-closed', () => {

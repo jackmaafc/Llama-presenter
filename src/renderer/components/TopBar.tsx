@@ -1,12 +1,15 @@
 import React from 'react';
-import { FilePlus2, Monitor, Settings, Sparkles, Music2 } from 'lucide-react';
+import { FilePlus2, Monitor, Settings, Smartphone, Sparkles, Music2 } from 'lucide-react';
 import { Logo } from './Logo';
 
 interface TopBarProps {
   openOutputCount: number;
   hasLiveSlide: boolean;
+  ipadServerRunning: boolean;
+  ipadConnectedClients: number;
   onNewSong: () => void;
   onQuickImport: () => void;
+  onOpenIpadChords: () => void;
   onOpenDisplay: () => void;
   onOpenSettings: () => void;
 }
@@ -14,8 +17,11 @@ interface TopBarProps {
 export const TopBar: React.FC<TopBarProps> = ({
   openOutputCount,
   hasLiveSlide,
+  ipadServerRunning,
+  ipadConnectedClients,
   onNewSong,
   onQuickImport,
+  onOpenIpadChords,
   onOpenDisplay,
   onOpenSettings,
 }) => {
@@ -25,7 +31,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         <div className="brand">
           <Logo size={26} />
           <span className="brand-name">ChurchDesk</span>
-          <span className="brand-badge">Phase 1</span>
+          <span className="brand-badge">Phase 2</span>
         </div>
 
         <button type="button" className="nav-pill active" title="Song library, playlists, and slide console">
@@ -65,6 +71,19 @@ export const TopBar: React.FC<TopBarProps> = ({
                 : 'Ready'}
           </span>
         </div>
+
+        <button
+          type="button"
+          className="btn-secondary"
+          onClick={onOpenIpadChords}
+          title="Share read-only live chord charts with iPads over local Wi-Fi or export offline songbooks"
+        >
+          {ipadServerRunning && <span className="dot green" />}
+          <Smartphone size={14} />
+          <span>
+            iPad Chords{ipadServerRunning && ipadConnectedClients > 0 ? ` (${ipadConnectedClients})` : ''}
+          </span>
+        </button>
 
         <button type="button" className="btn-secondary" onClick={onOpenDisplay}>
           <Monitor size={14} />

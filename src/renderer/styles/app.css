@@ -1241,3 +1241,107 @@
   background: #17332a;
   color: #d6ffef;
 }
+
+/* ===== iPad Chord View Modal (Phase 2) ===== */
+.ipad-modal-grid {
+  display: grid;
+  grid-template-columns: minmax(320px, 1fr) minmax(340px, 1.15fr);
+  gap: 14px;
+}
+
+.ipad-iface-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 110px;
+  gap: 10px;
+}
+
+@media (max-width: 900px) {
+  .ipad-modal-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ipad-qr-section {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-items: center;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background: #181818;
+  border: 1px solid var(--border-subtle);
+}
+
+.ipad-qr-img {
+  width: 152px;
+  height: 152px;
+  border-radius: 10px;
+  background: #fdf7e8;
+  padding: 6px;
+  border: 1px solid var(--border-strong);
+}
+
+.ipad-url-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ipad-url-code {
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.ipad-warning-box {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--live-red-bg);
+  border: 1px solid var(--live-red);
+  color: #ffd5d5;
+  font-size: 12px;
+}
+
+.ipad-pin-once {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: #2f2a14;
+  border: 1px solid var(--accent);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ipad-export-notice {
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: #19382d;
+  border: 1px solid var(--live-green);
+  color: #d6ffef;
+  font-size: 12px;
+}
+
+.ipad-tips-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.ipad-tips-grid strong {
+  color: var(--text-primary);
+  display: block;
+  margin-bottom: 4px;
+}
+
+.ipad-tips-grid p {
+  margin: 0;
+  line-height: 1.45;
+}

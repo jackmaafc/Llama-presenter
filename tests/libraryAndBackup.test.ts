@@ -4,6 +4,7 @@ import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { LibraryService } from '../electron/services/libraryService';
+import { hashPin } from '../electron/services/pinAuth';
 import type { Playlist, Song } from '../src/shared/types';
 
 describe('LibraryService integration (atomic files, index rebuild, backups, ZIP import/export)', () => {
@@ -176,5 +177,39 @@ describe('LibraryService integration (atomic files, index rebuild, backups, ZIP 
     const first = await service.createBackup('rapid');
     const second = await service.createBackup('rapid');
     expect(second.filename).not.toBe(first.filename);
+  });
+
+  it('preserves ipadPinHash across backup restore and external ZIP import, and strips it from portable exports', async () => {
+    const pinHash = hashPin('654321');
+    service.saveSettings({ ...service.getSettings(), ipadPinHash: pinHash });
+
+    const localBackup = await service.createBackup('withpin');
+    await service.restoreBackup(localBackup.filename);
+    expect(service.getSettings().ipadPinHash).toBe(pinHash);
+
+    // Portable export strips ipadPinHash
+    const exportedZipPath = path.join(tempDir, 'portable.zip');
+    await service.exportLibraryToZip(exportedZipPath);
+    const exportedLoaded = await JSZip.loadAsync(fs.readFileSync(exportedZipPath));
+    const exportedSettings = JSON.parse(await exportedLoaded.file('settings.json')!.async('string'));
+    expect(exportedSettings.ipadPinHash).toBeUndefined();
+
+    // Importing an external ZIP (with no PIN or poisoned PIN) must preserve active local PIN hash
+    const externalZip = new JSZip();
+    externalZip.file('songs/ext.cho', '{title: External Song}');
+    externalZip.file('settings.json', JSON.stringify({ ipadPinHash: null, maxBackups: 8 }));
+    const externalBytes = await externalZip.generateAsync({ type: 'uint8array' });
+    await service.importLibraryFromZipBytes(externalBytes, 'pre-import');
+    expect(service.getSettings().ipadPinHash).toBe(pinHash);
+
+    // Restoring a backup from before PIN was set must also preserve the active local PIN hash
+    const prePinZip = new JSZip();
+    prePinZip.file('songs/old.cho', '{title: Old Song}');
+    prePinZip.file('settings.json', JSON.stringify({ maxBackups: 7 }));
+    const prePinBytes = await prePinZip.generateAsync({ type: 'uint8array' });
+    const prePinFile = path.join(service.getBackupsDir(), 'backup-pre-pin.zip');
+    fs.writeFileSync(prePinFile, prePinBytes);
+    await service.restoreBackup('backup-pre-pin.zip');
+    expect(service.getSettings().ipadPinHash).toBe(pinHash);
   });
 });

@@ -1,6 +1,8 @@
 import { normalizeSectionType, sanitizeLangCode, sanitizeSectionId, slugifySongId } from '../../src/shared/chordpro';
+import { DEFAULT_IPAD_PORT } from '../../src/shared/defaults';
 import type {
   AppSettings,
+  IpadOfflineScope,
   LanguagePack,
   LiveState,
   OutputCategory,
@@ -11,6 +13,7 @@ import type {
   SongGroup,
   SongSection,
 } from '../../src/shared/types';
+import { isValidStoredPinHash } from './pinAuth';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -247,7 +250,11 @@ function validateOutputConfig(raw: unknown, idx: number): OutputConfig | null {
   };
 }
 
-export function validateSettingsPatch(current: AppSettings, patch: unknown): AppSettings {
+export function validateSettingsPatch(
+  current: AppSettings,
+  patch: unknown,
+  options?: { allowPinHash?: boolean },
+): AppSettings {
   if (!isRecord(patch)) {
     throw new Error('Settings update must be an object.');
   }
@@ -292,8 +299,48 @@ export function validateSettingsPatch(current: AppSettings, patch: unknown): App
   if (typeof patch.leftRailCollapsed === 'boolean') {
     next.leftRailCollapsed = patch.leftRailCollapsed;
   }
+  if (typeof patch.ipadServerPort === 'number' && Number.isFinite(patch.ipadServerPort)) {
+    next.ipadServerPort = Math.round(asNumber(patch.ipadServerPort, 1024, 65535, DEFAULT_IPAD_PORT));
+  }
+  // Only accept a valid scrypt `salt:hash` when loading settings.json; renderer patches strip this explicitly.
+  if (options?.allowPinHash && (patch.ipadPinHash === null || isValidStoredPinHash(patch.ipadPinHash))) {
+    next.ipadPinHash = patch.ipadPinHash;
+  }
 
   return next;
+}
+
+export function validatePort(value: unknown, fallback = DEFAULT_IPAD_PORT): number {
+  if (value === undefined || value === null || value === '') return fallback;
+  const num = typeof value === 'string' ? Number(value.trim()) : value;
+  if (typeof num !== 'number' || !Number.isInteger(num) || num < 1024 || num > 65535) {
+    throw new Error('Port must be a whole number between 1024 and 65535.');
+  }
+  return num;
+}
+
+export function validateBindHost(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim()) return '0.0.0.0';
+  const host = value.trim();
+  if (host === '0.0.0.0' || host === '127.0.0.1') return host;
+  // Allow strict IPv4 literals only
+  const parts = host.split('.');
+  if (parts.length !== 4) {
+    throw new Error('Invalid network interface address.');
+  }
+  for (const part of parts) {
+    if (!/^\d{1,3}$/.test(part)) throw new Error('Invalid network interface address.');
+    const n = Number(part);
+    if (n < 0 || n > 255) throw new Error('Invalid network interface address.');
+  }
+  return host;
+}
+
+export function validateExportScope(value: unknown): IpadOfflineScope {
+  if (value === 'current-song' || value === 'active-playlist' || value === 'full-library') {
+    return value;
+  }
+  return 'full-library';
 }
 
 export function validateLiveStateInput(value: unknown): LiveState {

@@ -1,14 +1,14 @@
 {
   "name": "churchdesk",
   "productName": "ChurchDesk",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Local-first multi-screen church presentation desktop app (Phase 1)",
+  "description": "Local-first multi-screen church presentation desktop app (Phase 2)",
   "main": "dist-electron/electron/main.js",
   "scripts": {
     "dev:renderer": "vite",
     "build:renderer": "vite build",
-    "build:electron": "tsc -p tsconfig.electron.json",
+    "build:electron": "tsc -p tsconfig.electron.json && node -e \"const fs=require('fs'),p=require('path');const src=p.join('electron','web'),dst=p.join('dist-electron','electron','web');fs.rmSync(dst,{recursive:true,force:true});fs.cpSync(src,dst,{recursive:true});\"",
     "build": "npm run build:renderer && npm run build:electron",
     "start": "npm run build && electron .",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.electron.json --noEmit",
@@ -23,11 +23,14 @@
     "electron": "^45.8.2",
     "jszip": "^3.10.2",
     "lucide-react": "^1.96.0",
+    "pdf-lib": "^1.17.1",
+    "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^6.4.0",

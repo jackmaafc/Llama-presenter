@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="ChurchDesk">
+  <meta name="theme-color" content="#1E1E1E">
+  <title>ChurchDesk — iPad Chord View</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <link rel="apple-touch-icon" href="/icon.svg">
+  <link rel="stylesheet" href="/fonts.css">
+  <link rel="stylesheet" href="/ipad.css">
+</head>
+<body>
+  <div id="login-view" class="login-screen hidden">
+    <form id="login-form" class="login-card" autocomplete="off">
+      <div class="login-brand">
+        <img src="/icon.svg" alt="" width="36" height="36">
+        <div>
+          <h1>ChurchDesk</h1>
+          <p class="subtitle">iPad Chord View (Read-Only)</p>
+        </div>
+      </div>
+      <p class="login-help">Enter the musician PIN shown on the ChurchDesk computer to connect.</p>
+      <label class="sr-only" for="pin-input">Musician PIN</label>
+      <input
+        id="pin-input"
+        type="password"
+        inputmode="numeric"
+        pattern="[0-9]*"
+        maxlength="8"
+        placeholder="Enter PIN"
+        autocomplete="one-time-code"
+      >
+      <button id="login-submit" type="submit" class="btn primary full">Unlock Chord View</button>
+      <p id="login-error" class="login-error hidden" role="alert"></p>
+      <button id="offline-fallback-btn" type="button" class="btn full hidden">Open Saved Offline Copy</button>
+      <p class="login-foot">This iPad view is strictly read-only. It never changes the projector screen.</p>
+    </form>
+  </div>
+
+  <div id="app-view" class="app-shell hidden">
+    <header class="topbar">
+      <div class="topbar-group">
+        <button id="drawer-toggle" type="button" class="btn icon-btn" aria-label="Toggle song list" title="Songs & Playlists">☰</button>
+        <div class="brand-compact">
+          <span id="conn-dot" class="dot amber" aria-hidden="true"></span>
+          <span id="conn-label" class="conn-label">Connecting…</span>
+        </div>
+      </div>
+
+      <div class="topbar-group sync-group">
+        <button id="sync-toggle" type="button" class="btn sync-btn active" title="Follow the live slide from the computer">Sync ON</button>
+        <button id="back-to-live" type="button" class="btn primary hidden">Back to Live</button>
+      </div>
+
+      <div class="topbar-group controls-group">
+        <div class="segmented" aria-label="Transpose chords">
+          <button id="tr-down" type="button" class="btn seg-btn" title="Transpose down">−</button>
+          <button id="tr-reset" type="button" class="btn seg-btn tr-val" title="Reset transpose to 0">0</button>
+          <button id="tr-up" type="button" class="btn seg-btn" title="Transpose up">+</button>
+        </div>
+        <button id="acc-toggle" type="button" class="btn" title="Toggle sharps and flats">#</button>
+        <div class="segmented" aria-label="Text size">
+          <button id="font-down" type="button" class="btn seg-btn" title="Smaller text">A−</button>
+          <button id="font-up" type="button" class="btn seg-btn" title="Larger text">A+</button>
+        </div>
+        <button id="chords-toggle" type="button" class="btn active">Chords</button>
+        <button id="signout-btn" type="button" class="btn ghost hidden">Sign Out</button>
+      </div>
+    </header>
+
+    <div id="offline-banner" class="offline-banner hidden" role="status">
+      <span id="offline-banner-text">Offline — reconnecting…</span>
+    </div>
+
+    <div class="workspace">
+      <aside id="sidebar" class="sidebar">
+        <div class="sidebar-section">
+          <label class="field-label" for="playlist-select">Playlist / Library</label>
+          <select id="playlist-select" class="select"></select>
+          <input id="search-input" type="search" class="input" placeholder="Search songs…">
+        </div>
+
+        <div id="song-list" class="song-list" role="navigation" aria-label="Songs"></div>
+
+        <div class="offline-box">
+          <button id="refresh-offline-btn" type="button" class="btn full">Refresh Offline Copy</button>
+          <p id="offline-meta" class="offline-meta">No offline copy saved yet.</p>
+          <p class="offline-tip">Safari tip: tap Share → Add to Home Screen for instant fullscreen worship mode.</p>
+        </div>
+      </aside>
+
+      <main id="chord-main" class="chord-main">
+        <div id="song-header" class="song-header"></div>
+        <div id="sections-container" class="sections-container"></div>
+      </main>
+    </div>
+  </div>
+
+  <script src="/ipad.js" defer></script>
+</body>
+</html>

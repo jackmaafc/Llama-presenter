@@ -3,6 +3,10 @@ import type {
   AppSettings,
   BackupEntry,
   DisplayInfo,
+  IpadExportResult,
+  IpadOfflineScope,
+  IpadServerStatus,
+  IpadSetPinResult,
   LibrarySnapshot,
   LiveState,
   OperationResult,
@@ -42,11 +46,29 @@ export interface ChurchDeskApi {
   getLiveState(): Promise<OperationResult<LiveState>>;
   getSettings(): Promise<OperationResult<AppSettings>>;
 
+  // iPad Chord View (Phase 2)
+  getIpadStatus(): Promise<OperationResult<IpadServerStatus>>;
+  startIpadServer(options?: { host?: string; port?: number }): Promise<OperationResult<IpadServerStatus>>;
+  stopIpadServer(): Promise<OperationResult<IpadServerStatus>>;
+  setIpadPin(options: { pin?: string; generateRandom?: boolean }): Promise<OperationResult<IpadSetPinResult>>;
+  clearIpadPin(): Promise<OperationResult<IpadSetPinResult>>;
+  exportChordPdf(options: {
+    scope: IpadOfflineScope;
+    songId?: string | null;
+    playlistId?: string | null;
+  }): Promise<OperationResult<IpadExportResult | null>>;
+  exportOfflineHtml(options: {
+    scope: IpadOfflineScope;
+    songId?: string | null;
+    playlistId?: string | null;
+  }): Promise<OperationResult<IpadExportResult | null>>;
+
   // Events (unsubscribe returned)
   onLiveStateUpdated(callback: (state: LiveState) => void): () => void;
   onSettingsUpdated(callback: (settings: AppSettings) => void): () => void;
   onOpenOutputsChanged(callback: (openIds: string[]) => void): () => void;
   onDisplaysChanged(callback: (displays: DisplayInfo[]) => void): () => void;
+  onIpadStatusChanged(callback: (status: IpadServerStatus) => void): () => void;
 }
 
 const api: ChurchDeskApi = {
@@ -79,6 +101,14 @@ const api: ChurchDeskApi = {
   getLiveState: () => ipcRenderer.invoke('live:get'),
   getSettings: () => ipcRenderer.invoke('settings:get'),
 
+  getIpadStatus: () => ipcRenderer.invoke('ipad:status'),
+  startIpadServer: (options) => ipcRenderer.invoke('ipad:start', options),
+  stopIpadServer: () => ipcRenderer.invoke('ipad:stop'),
+  setIpadPin: (options) => ipcRenderer.invoke('ipad:setPin', options),
+  clearIpadPin: () => ipcRenderer.invoke('ipad:clearPin'),
+  exportChordPdf: (options) => ipcRenderer.invoke('ipad:exportPdf', options),
+  exportOfflineHtml: (options) => ipcRenderer.invoke('ipad:exportOfflineHtml', options),
+
   onLiveStateUpdated: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, state: LiveState) => callback(state);
     ipcRenderer.on('live:state-updated', listener);
@@ -98,6 +128,11 @@ const api: ChurchDeskApi = {
     const listener = (_event: Electron.IpcRendererEvent, displays: DisplayInfo[]) => callback(displays);
     ipcRenderer.on('display:changed', listener);
     return () => ipcRenderer.removeListener('display:changed', listener);
+  },
+  onIpadStatusChanged: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, status: IpadServerStatus) => callback(status);
+    ipcRenderer.on('ipad:status-changed', listener);
+    return () => ipcRenderer.removeListener('ipad:status-changed', listener);
   },
 };
 

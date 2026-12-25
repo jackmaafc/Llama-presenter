@@ -129,7 +129,7 @@ export class LibraryService {
 
     try {
       const raw = JSON.parse(fs.readFileSync(settingsFile, 'utf8')) as unknown;
-      const validated = validateSettingsPatch(defaults, raw);
+      const validated = validateSettingsPatch(defaults, raw, { allowPinHash: true });
       return {
         ...validated,
         libraryPath: this.libraryPath,
@@ -363,7 +363,7 @@ export class LibraryService {
 
   // ---- Backups & ZIP Export/Import ----
 
-  private collectArchiveFiles(): Array<{ path: string; content: string }> {
+  private collectArchiveFiles(options?: { stripPinHash?: boolean }): Array<{ path: string; content: string }> {
     const files: Array<{ path: string; content: string }> = [];
 
     const songsDir = this.getSongsDir();
@@ -396,9 +396,19 @@ export class LibraryService {
 
     const settingsPath = this.getSettingsPath();
     if (fs.existsSync(settingsPath)) {
+      let settingsContent = fs.readFileSync(settingsPath, 'utf8');
+      if (options?.stripPinHash) {
+        try {
+          const parsed = JSON.parse(settingsContent) as Record<string, unknown>;
+          delete parsed.ipadPinHash;
+          settingsContent = JSON.stringify(parsed, null, 2);
+        } catch {
+          // Keep original unreadable content unchanged
+        }
+      }
       files.push({
         path: 'settings.json',
-        content: fs.readFileSync(settingsPath, 'utf8'),
+        content: settingsContent,
       });
     }
 
@@ -406,13 +416,13 @@ export class LibraryService {
   }
 
   /** Builds a portable ZIP archive of songs + playlists + settings (excludes cache/ and backups/). */
-  async buildExportZipBuffer(): Promise<Uint8Array> {
-    const files = this.collectArchiveFiles();
+  async buildExportZipBuffer(options?: { stripPinHash?: boolean }): Promise<Uint8Array> {
+    const files = this.collectArchiveFiles(options);
     return buildLibraryZipBuffer(files);
   }
 
   async exportLibraryToZip(destinationPath: string): Promise<string> {
-    const zipBytes = await this.buildExportZipBuffer();
+    const zipBytes = await this.buildExportZipBuffer({ stripPinHash: true });
     writeFileAtomicSync(destinationPath, zipBytes);
     return destinationPath;
   }
@@ -532,9 +542,17 @@ export class LibraryService {
         try {
           const parsed = JSON.parse(file.content) as unknown;
           const defaults = createDefaultSettings(this.libraryPath);
-          const validated = validateSettingsPatch(defaults, parsed);
+          const isInternalRestore = safetyReason === 'pre-restore';
+          const validated = validateSettingsPatch(defaults, parsed, {
+            allowPinHash: isInternalRestore,
+          });
+          // Never let an external ZIP import or older pre-PIN backup silently wipe the active iPad PIN.
+          const preservedPinHash = isInternalRestore
+            ? (this.settings.ipadPinHash ?? validated.ipadPinHash ?? null)
+            : (this.settings.ipadPinHash ?? null);
           this.saveSettings({
             ...validated,
+            ipadPinHash: preservedPinHash,
             libraryPath: this.libraryPath,
           });
           settingsRestored = true;

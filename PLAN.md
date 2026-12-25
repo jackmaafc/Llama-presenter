@@ -174,3 +174,21 @@ When you approve Phase 0 and we start Phase 1, I will ask your permission before
 2. **Tech stack:** **Electron + React + TypeScript + Vite** approved.
 3. **GitHub remote:** Git initialized locally and linked to `https://github.com/jackmaafc/Llama-presenter` (commits pushed after each passing phase).
 4. **Next step:** Approve the lean Phase 1 npm package list (all free / \$0) before installing.
+
+---
+
+## 11. Phase 2 Status (v0.2.0 — iPad Chord View + Option C Offline Mode)
+
+**Working & verified (automated tests + Electron visual checks):**
+- Shared chord transposer (`src/shared/transpose.ts`): transposes major/minor/7th/maj7/sus/add/slash chords (`-12..+12`) with `#`/`♭` enharmonics while preserving Tamil, Malayalam, and Hindi UTF-8 text identically.
+- Hashed PIN auth & per-IP rate limiter (`electron/services/pinAuth.ts`): random-salt `crypto.scryptSync`, `crypto.timingSafeEqual`, `crypto.randomInt` 6-digit PIN generator, 5 attempts / 15-minute lockout (`HTTP 429`), in-memory session tokens (`HttpOnly; SameSite=Strict` cookie — `Secure` omitted only on local-LAN plain HTTP so iPad Safari sends the cookie), immediate revocation on PIN change or server stop. Raw PIN hash is never sent to the renderer.
+- Local Wi-Fi read-only HTTP + SSE server (`electron/services/ipadServer.ts`): detects LAN IPv4 addresses via `os.networkInterfaces()`, generates scannable QR code via `qrcode`, serves bundled Noto `.woff2` fonts via allowlisted exact filenames (`/fonts.css` + `/fonts/*`), enforces strict security headers (`nosniff`, `DENY`, `no-referrer`, CSP without `unsafe-inline`), rejects path traversal (`400`/`404`) and mutating API requests (`403`/`405`).
+- Standalone iPad Safari web app (`electron/web/`): PIN login + Sign Out, live Sync ON (SSE auto-scroll + amber live highlight), Sync OFF free browsing + one-tap Back to Live, per-iPad `localStorage` transpose / text size / show-hide chords / language picker, Wi-Fi drop reconnect with exponential backoff, zero `innerHTML` with user data, Service Worker + `manifest.webmanifest` + Refresh Offline Copy caching.
+- Option C Offline HTML Songbook (`exportOfflineHtmlSongbook`): single self-contained zero-external-URL read-only HTML file with neutralized JSON script payload, full Tamil/Malayalam/Hindi support, transpose, text size, language picker, playlist filter, and safe `textContent`/`createElement` rendering.
+- Desktop `iPad Chords` modal (`IpadChordModal.tsx`) wired to TopBar, live state broadcast, and clean shutdown on `before-quit` / `will-quit`.
+
+**Partly working (known limitation documented honestly):**
+- **Printable Chord PDF (`exportChordPdfBytes` using `pdf-lib`)**: works cleanly for English/Latin chord-above-lyrics sheets and never crashes on Tamil, Malayalam, or Hindi input, but `pdf-lib`'s built-in Helvetica WinAnsi fonts cannot shape Indic scripts — Tamil/Malayalam/Hindi lines are skipped safely with an explicit warning directing users to the **Offline HTML Songbook** or live iPad Chord View for full script fidelity.
+
+**Needs real hardware verification:**
+- Physical iPad Safari over church Wi-Fi / phone hotspot (verifying cookie behavior, "Add to Home Screen" standalone launch, Service Worker offline reload in Airplane Mode, and Windows/macOS firewall prompt handling).

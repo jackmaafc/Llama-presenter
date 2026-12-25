@@ -4,6 +4,9 @@ import type {
   AppSettings,
   BackupEntry,
   DisplayInfo,
+  IpadExportResult,
+  IpadOfflineScope,
+  IpadServerStatus,
   LiveState,
   OutputCategory,
   OutputConfig,
@@ -14,6 +17,7 @@ import type {
   SongSummary,
 } from '@shared/types';
 import { DisplayModal } from './components/DisplayModal';
+import { IpadChordModal } from './components/IpadChordModal';
 import { LeftRail } from './components/LeftRail';
 import { LibrarySidebar } from './components/LibrarySidebar';
 import { PlaylistModal } from './components/PlaylistModal';
@@ -62,6 +66,18 @@ const INITIAL_LIVE_STATE: LiveState = {
   updatedAt: Date.now(),
 };
 
+const INITIAL_IPAD_STATUS: IpadServerStatus = {
+  running: false,
+  host: '0.0.0.0',
+  port: 41700,
+  url: null,
+  qrDataUrl: null,
+  connectedClients: 0,
+  hasPin: false,
+  interfaces: [],
+  lastError: null,
+};
+
 interface ToastState {
   message: string;
   kind: 'info' | 'success' | 'error';
@@ -78,6 +94,7 @@ export const App: React.FC = () => {
 
   const [displays, setDisplays] = useState<DisplayInfo[]>([]);
   const [openOutputIds, setOpenOutputIds] = useState<string[]>([]);
+  const [ipadStatus, setIpadStatus] = useState<IpadServerStatus>(INITIAL_IPAD_STATUS);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
@@ -102,6 +119,7 @@ export const App: React.FC = () => {
     open: boolean;
     tab: SettingsTab;
   }>({ open: false, tab: 'library' });
+  const [ipadModalOpen, setIpadModalOpen] = useState(false);
 
   const [toast, setToast] = useState<ToastState | null>(null);
   const toastTimer = useRef<number | null>(null);
@@ -182,11 +200,12 @@ export const App: React.FC = () => {
     const init = async () => {
       try {
         const api = getApi();
-        const [snapRes, dispRes, openRes, searchRes] = await Promise.all([
+        const [snapRes, dispRes, openRes, searchRes, ipadRes] = await Promise.all([
           api.getSnapshot(),
           api.getDisplays(),
           api.getOpenOutputs(),
           api.searchSongs(''),
+          api.getIpadStatus(),
         ]);
         if (!mounted) return;
         if (snapRes.ok && snapRes.data) {
@@ -203,6 +222,7 @@ export const App: React.FC = () => {
         if (dispRes.ok && dispRes.data) setDisplays(dispRes.data);
         if (openRes.ok && openRes.data) setOpenOutputIds(openRes.data);
         if (searchRes.ok && searchRes.data) setSearchResults(searchRes.data);
+        if (ipadRes.ok && ipadRes.data) setIpadStatus(ipadRes.data);
       } catch (err) {
         if (mounted) {
           showToast(err instanceof Error ? err.message : 'Failed to start ChurchDesk.', 'error');
@@ -215,10 +235,12 @@ export const App: React.FC = () => {
 
     let unsubOpen: (() => void) | undefined;
     let unsubDisplays: (() => void) | undefined;
+    let unsubIpad: (() => void) | undefined;
     try {
       const api = getApi();
       unsubOpen = api.onOpenOutputsChanged((ids) => setOpenOutputIds(ids));
       unsubDisplays = api.onDisplaysChanged((next) => setDisplays(next));
+      unsubIpad = api.onIpadStatusChanged((next) => setIpadStatus(next));
     } catch {
       // Non-Electron preview fallback
     }
@@ -227,6 +249,7 @@ export const App: React.FC = () => {
       mounted = false;
       unsubOpen?.();
       unsubDisplays?.();
+      unsubIpad?.();
       if (toastTimer.current) window.clearTimeout(toastTimer.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -418,7 +441,8 @@ export const App: React.FC = () => {
     Boolean(songEditorState) ||
     playlistModalOpen ||
     displayModalState.open ||
-    settingsModalState.open;
+    settingsModalState.open ||
+    ipadModalOpen;
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -679,6 +703,96 @@ export const App: React.FC = () => {
     if (!res.ok) showToast(res.error || 'Could not open browser search.', 'error');
   };
 
+  // ---- iPad Chord View & Offline Exports (Phase 2) ----
+  const handleRefreshIpadStatus = async () => {
+    const res = await getApi().getIpadStatus();
+    if (res.ok && res.data) {
+      setIpadStatus(res.data);
+    }
+  };
+
+  const handleStartIpadServer = async (host: string, port: number) => {
+    const res = await getApi().startIpadServer({ host, port });
+    if (res.ok && res.data) {
+      setIpadStatus(res.data);
+      setSettings((prev) => (prev ? { ...prev, ipadServerPort: res.data!.port } : prev));
+      showToast(`iPad server running at ${res.data.url || 'LAN'}`, 'success');
+    } else {
+      showToast(res.error || 'Could not start iPad server.', 'error');
+    }
+  };
+
+  const handleStopIpadServer = async () => {
+    const res = await getApi().stopIpadServer();
+    if (res.ok && res.data) {
+      setIpadStatus(res.data);
+      showToast('iPad server stopped.', 'info');
+    } else {
+      showToast(res.error || 'Could not stop iPad server.', 'error');
+    }
+  };
+
+  const handleSetIpadPin = async (pin: string) => {
+    const res = await getApi().setIpadPin({ pin });
+    if (!res.ok || !res.data) {
+      throw new Error(res.error || 'Could not save PIN.');
+    }
+    await handleRefreshIpadStatus();
+    showToast('iPad PIN saved (stored securely as hash).', 'success');
+  };
+
+  const handleGenerateIpadPin = async (): Promise<string | null> => {
+    const res = await getApi().setIpadPin({ generateRandom: true });
+    if (!res.ok || !res.data) {
+      throw new Error(res.error || 'Could not generate PIN.');
+    }
+    await handleRefreshIpadStatus();
+    showToast('New random 6-digit PIN created. Share it once with musicians.', 'success');
+    return res.data.generatedPin || null;
+  };
+
+  const handleClearIpadPin = async () => {
+    const res = await getApi().clearIpadPin();
+    if (res.ok) {
+      await handleRefreshIpadStatus();
+      showToast('iPad PIN removed.', 'info');
+    } else {
+      showToast(res.error || 'Could not remove PIN.', 'error');
+    }
+  };
+
+  const handleExportChordPdf = async (scope: IpadOfflineScope): Promise<IpadExportResult | null> => {
+    const res = await getApi().exportChordPdf({
+      scope,
+      songId: selectedSong?.id ?? null,
+      playlistId: activePlaylistId,
+    });
+    if (!res.ok) {
+      showToast(res.error || 'Could not export chord PDF.', 'error');
+      return null;
+    }
+    if (res.data) {
+      showToast(`Exported PDF (${res.data.songCount} song${res.data.songCount === 1 ? '' : 's'}).`, 'success');
+    }
+    return res.data ?? null;
+  };
+
+  const handleExportOfflineHtml = async (scope: IpadOfflineScope): Promise<IpadExportResult | null> => {
+    const res = await getApi().exportOfflineHtml({
+      scope,
+      songId: selectedSong?.id ?? null,
+      playlistId: activePlaylistId,
+    });
+    if (!res.ok) {
+      showToast(res.error || 'Could not export offline HTML songbook.', 'error');
+      return null;
+    }
+    if (res.data) {
+      showToast(`Exported Offline HTML Songbook (${res.data.songCount} song${res.data.songCount === 1 ? '' : 's'}).`, 'success');
+    }
+    return res.data ?? null;
+  };
+
   if (loading || !settings) {
     return (
       <div className="app-shell" style={{ alignItems: 'center', justifyContent: 'center' }}>
@@ -697,10 +811,16 @@ export const App: React.FC = () => {
       <TopBar
         openOutputCount={openOutputIds.length}
         hasLiveSlide={!liveState.cleared && liveState.slide !== null}
+        ipadServerRunning={ipadStatus.running}
+        ipadConnectedClients={ipadStatus.connectedClients}
         onNewSong={() => setSongEditorState({ mode: 'new', song: createEmptySong('en') })}
         onQuickImport={() =>
           setSongEditorState({ mode: 'quick-import', song: createEmptySong('en') })
         }
+        onOpenIpadChords={() => {
+          void handleRefreshIpadStatus();
+          setIpadModalOpen(true);
+        }}
         onOpenDisplay={() => setDisplayModalState({ open: true })}
         onOpenSettings={() => setSettingsModalState({ open: true, tab: 'library' })}
       />
@@ -836,6 +956,25 @@ export const App: React.FC = () => {
           onCreateBackup={() => void handleCreateBackup()}
           onRestoreBackup={(name) => void handleRestoreBackup(name)}
           onSaveSettings={(patch) => void handleSaveSettingsPatch(patch)}
+        />
+      )}
+
+      {ipadModalOpen && (
+        <IpadChordModal
+          status={ipadStatus}
+          configuredPort={settings.ipadServerPort || 41700}
+          selectedSong={selectedSong}
+          activePlaylist={playlists.find((p) => p.id === activePlaylistId) || null}
+          totalSongs={songs.length}
+          onClose={() => setIpadModalOpen(false)}
+          onStart={handleStartIpadServer}
+          onStop={handleStopIpadServer}
+          onSetPin={handleSetIpadPin}
+          onGeneratePin={handleGenerateIpadPin}
+          onClearPin={handleClearIpadPin}
+          onExportPdf={handleExportChordPdf}
+          onExportOfflineHtml={handleExportOfflineHtml}
+          onRefreshStatus={handleRefreshIpadStatus}
         />
       )}
 

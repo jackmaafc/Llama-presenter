@@ -135,6 +135,53 @@ export interface AppSettings {
   maxBackups: number;
   defaultPreviewOutputId: string;
   leftRailCollapsed: boolean;
+  /** Local Wi-Fi iPad Chord View server port (default 41700) */
+  ipadServerPort: number;
+  /** scrypt random-salt hash (`salt:hash`) of the iPad PIN — never plaintext, never sent to renderer */
+  ipadPinHash?: string | null;
+}
+
+export interface IpadInterfaceInfo {
+  name: string;
+  address: string;
+}
+
+export interface IpadLiveState {
+  songId: string | null;
+  songTitle: string;
+  playlistId: string | null;
+  playlistItemId: string | null;
+  activeSlideIndex: number | null;
+  sectionId: string | null;
+  totalSlides: number;
+  cleared: boolean;
+  updatedAt: number;
+}
+
+export interface IpadServerStatus {
+  running: boolean;
+  host: string;
+  port: number;
+  url: string | null;
+  qrDataUrl: string | null;
+  connectedClients: number;
+  hasPin: boolean;
+  interfaces: IpadInterfaceInfo[];
+  lastError: string | null;
+}
+
+export type IpadOfflineScope = 'current-song' | 'active-playlist' | 'full-library';
+
+export interface IpadSetPinResult {
+  hasPin: boolean;
+  /** Only returned when the server generated a random PIN so the operator can share it once. */
+  generatedPin?: string;
+}
+
+export interface IpadExportResult {
+  filePath: string;
+  songCount: number;
+  warnings: string[];
 }
 
 export interface DisplayInfo {
