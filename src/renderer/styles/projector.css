@@ -11,17 +11,182 @@ body.projector-body,
 }
 
 .projector-canvas {
+  position: relative;
   width: 100vw;
   height: 100vh;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 6vh 7vw;
+  overflow: hidden;
   box-sizing: border-box;
   color: #fdf7e8;
   user-select: none;
   transition: background-color 180ms ease;
+}
+
+.projector-fg-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.projector-fg-inner {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
+
+/* Dual-layer Background Media */
+.cd-bg-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.bg-surface-fill {
+  width: 100%;
+  height: 100%;
+  background-size: cover;
+  background-position: center;
+}
+
+.bg-surface-media {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.bg-blur-wrap {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bg-blur-backdrop {
+  position: absolute;
+  inset: -8%;
+  width: 116%;
+  height: 116%;
+  object-fit: cover;
+  filter: blur(28px) brightness(0.68);
+  transform: scale(1.06);
+}
+
+.bg-blur-foreground {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+/* Smooth Transition Slots & Keyframes */
+.cd-tr-slot {
+  position: absolute;
+  inset: 0;
+  will-change: opacity, transform, filter;
+}
+
+.cd-tr-leave {
+  z-index: 1;
+}
+
+.cd-tr-enter {
+  z-index: 2;
+}
+
+.cd-tr-enter.cd-tr-fade {
+  animation: cd-fade-in var(--cd-tr-duration, 300ms) var(--cd-tr-easing, ease-out) both;
+}
+.cd-tr-leave.cd-tr-fade {
+  animation: cd-fade-out var(--cd-tr-duration, 300ms) var(--cd-tr-easing, ease-out) both;
+}
+
+.cd-tr-enter.cd-tr-fade-black {
+  animation: cd-fade-black-in var(--cd-tr-duration, 500ms) var(--cd-tr-easing, ease-in-out) both;
+}
+.cd-tr-leave.cd-tr-fade-black {
+  animation: cd-fade-black-out var(--cd-tr-duration, 500ms) var(--cd-tr-easing, ease-in-out) both;
+}
+
+.cd-tr-enter.cd-tr-slide-left {
+  animation: cd-slide-left-in var(--cd-tr-duration, 350ms) var(--cd-tr-easing, ease-out) both;
+}
+.cd-tr-leave.cd-tr-slide-left {
+  animation: cd-slide-left-out var(--cd-tr-duration, 350ms) var(--cd-tr-easing, ease-out) both;
+}
+
+.cd-tr-enter.cd-tr-slide-right {
+  animation: cd-slide-right-in var(--cd-tr-duration, 350ms) var(--cd-tr-easing, ease-out) both;
+}
+.cd-tr-leave.cd-tr-slide-right {
+  animation: cd-slide-right-out var(--cd-tr-duration, 350ms) var(--cd-tr-easing, ease-out) both;
+}
+
+.cd-tr-enter.cd-tr-slide-up {
+  animation: cd-slide-up-in var(--cd-tr-duration, 350ms) var(--cd-tr-easing, ease-out) both;
+}
+.cd-tr-leave.cd-tr-slide-up {
+  animation: cd-slide-up-out var(--cd-tr-duration, 350ms) var(--cd-tr-easing, ease-out) both;
+}
+
+.cd-tr-enter.cd-tr-slide-down {
+  animation: cd-slide-down-in var(--cd-tr-duration, 350ms) var(--cd-tr-easing, ease-out) both;
+}
+.cd-tr-leave.cd-tr-slide-down {
+  animation: cd-slide-down-out var(--cd-tr-duration, 350ms) var(--cd-tr-easing, ease-out) both;
+}
+
+.cd-tr-enter.cd-tr-zoom {
+  animation: cd-zoom-in var(--cd-tr-duration, 380ms) var(--cd-tr-easing, ease-out) both;
+}
+.cd-tr-leave.cd-tr-zoom {
+  animation: cd-zoom-out var(--cd-tr-duration, 380ms) var(--cd-tr-easing, ease-out) both;
+}
+
+.cd-tr-enter.cd-tr-dissolve {
+  animation: cd-dissolve-in var(--cd-tr-duration, 500ms) var(--cd-tr-easing, ease-in-out) both;
+}
+.cd-tr-leave.cd-tr-dissolve {
+  animation: cd-dissolve-out var(--cd-tr-duration, 500ms) var(--cd-tr-easing, ease-in-out) both;
+}
+
+@keyframes cd-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes cd-fade-out { from { opacity: 1; } to { opacity: 0; } }
+
+@keyframes cd-fade-black-in { 0%, 45% { opacity: 0; } 100% { opacity: 1; } }
+@keyframes cd-fade-black-out { 0% { opacity: 1; } 50%, 100% { opacity: 0; } }
+
+@keyframes cd-slide-left-in { from { opacity: 0.4; transform: translateX(12%); } to { opacity: 1; transform: translateX(0); } }
+@keyframes cd-slide-left-out { from { opacity: 1; transform: translateX(0); } to { opacity: 0; transform: translateX(-12%); } }
+
+@keyframes cd-slide-right-in { from { opacity: 0.4; transform: translateX(-12%); } to { opacity: 1; transform: translateX(0); } }
+@keyframes cd-slide-right-out { from { opacity: 1; transform: translateX(0); } to { opacity: 0; transform: translateX(12%); } }
+
+@keyframes cd-slide-up-in { from { opacity: 0.4; transform: translateY(10%); } to { opacity: 1; transform: translateY(0); } }
+@keyframes cd-slide-up-out { from { opacity: 1; transform: translateY(0); } to { opacity: 0; transform: translateY(-10%); } }
+
+@keyframes cd-slide-down-in { from { opacity: 0.4; transform: translateY(-10%); } to { opacity: 1; transform: translateY(0); } }
+@keyframes cd-slide-down-out { from { opacity: 1; transform: translateY(0); } to { opacity: 0; transform: translateY(10%); } }
+
+@keyframes cd-zoom-in { from { opacity: 0; transform: scale(0.94); } to { opacity: 1; transform: scale(1); } }
+@keyframes cd-zoom-out { from { opacity: 1; transform: scale(1); } to { opacity: 0; transform: scale(1.06); } }
+
+@keyframes cd-dissolve-in { from { opacity: 0; filter: blur(8px); } to { opacity: 1; filter: blur(0); } }
+@keyframes cd-dissolve-out { from { opacity: 1; filter: blur(0); } to { opacity: 0; filter: blur(8px); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .cd-tr-slot,
+  .projector-canvas {
+    animation: none !important;
+    transition: none !important;
+  }
 }
 
 .projector-lyrics-wrap {
@@ -61,6 +226,10 @@ body.projector-body,
   justify-content: flex-start;
 }
 
+.projector-chords-row.right {
+  justify-content: flex-end;
+}
+
 .projector-chord-seg {
   display: inline-flex;
   flex-direction: column;
@@ -83,6 +252,8 @@ body.projector-body,
   position: fixed;
   top: 12px;
   right: 12px;
+  z-index: 10;
+  pointer-events: none;
   padding: 4px 10px;
   border-radius: 999px;
   background: rgba(0, 0, 0, 0.55);

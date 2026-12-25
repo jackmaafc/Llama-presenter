@@ -1,8 +1,9 @@
-import { app, BrowserWindow, dialog, ipcMain, screen, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, protocol, screen, session, shell } from 'electron';
 import fs from 'fs';
 import path from 'path';
 import { pathToFileURL } from 'url';
 import { APP_VERSION, DEFAULT_IPAD_PORT } from '../src/shared/defaults';
+import { ALLOWED_MEDIA_EXTENSIONS, isSafeMediaFilename, type MediaItem } from '../src/shared/media';
 import { buildWebLyricsSearchUrl } from '../src/shared/searchIndex';
 import type {
   AppSettings,
@@ -25,20 +26,38 @@ import {
   validateExportScope,
   validateIdString,
   validateLiveStateInput,
+  validateMediaPlaylistName,
   validatePlaylistInput,
   validatePort,
   validateQueryString,
   validateSettingsPatch,
   validateSongInput,
+  validateTemplateInput,
 } from './services/ipcValidation';
 import { LibraryService } from './services/libraryService';
+import { serveCdmediaResponse } from './services/mediaService';
 import { generateRandomPin, hashPin, validatePinFormat } from './services/pinAuth';
 import { assertSafeFilename, validateExternalHttpsUrl } from './services/security';
+
+// Register custom cdmedia:// protocol as privileged BEFORE app.whenReady()
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'cdmedia',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      stream: true,
+      corsEnabled: false,
+    },
+  },
+]);
 
 let mainWindow: BrowserWindow | null = null;
 let libraryService: LibraryService | null = null;
 let displayService: DisplayService | null = null;
 let ipadServer: IpadServer | null = null;
+let lastForwardedMediaEndedKey = '';
 /** Tracks absolute file paths explicitly picked by the user via the Bible open dialog. */
 const approvedBibleImportPaths = new Set<string>();
 
@@ -153,7 +172,7 @@ function getDistDir(): string {
 
 function installStrictCsp(): void {
   const cspHeader =
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src 'self';";
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: cdmedia:; media-src 'self' cdmedia:; connect-src 'self';";
 
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
     const headers = { ...(details.responseHeaders || {}) };
@@ -320,6 +339,7 @@ function registerIpcHandlers(): void {
       const snap = await libraryService!.switchLibraryPath(newPath);
       const safeSnap = sanitizeSnapshotForRenderer(snap);
       displayService?.broadcastSettings(safeSnap.settings);
+      displayService?.broadcastTemplates(libraryService!.listTemplates());
       ipadServer?.notifyPinChanged();
       ipadServer?.broadcastLibraryUpdated();
       return safeSnap;
@@ -356,6 +376,7 @@ function registerIpcHandlers(): void {
       const report = await libraryService!.importLibraryFromZipPath(result.filePaths[0]);
       const nextSettings = libraryService!.getSettings();
       displayService?.broadcastSettings(sanitizeSettingsForRenderer(nextSettings));
+      displayService?.broadcastTemplates(libraryService!.listTemplates());
       if ((nextSettings.ipadPinHash ?? null) !== prevPinHash) {
         ipadServer?.notifyPinChanged();
       }
@@ -374,6 +395,7 @@ function registerIpcHandlers(): void {
       const report = await libraryService!.restoreBackup(safeName);
       const nextSettings = libraryService!.getSettings();
       displayService?.broadcastSettings(sanitizeSettingsForRenderer(nextSettings));
+      displayService?.broadcastTemplates(libraryService!.listTemplates());
       if ((nextSettings.ipadPinHash ?? null) !== prevPinHash) {
         ipadServer?.notifyPinChanged();
       }
@@ -468,6 +490,165 @@ function registerIpcHandlers(): void {
     wrapIpc(async () => {
       const bibleId = validateIdString(rawId, 'Bible ID');
       await libraryService!.deleteBible(bibleId);
+    }),
+  );
+
+  // ---- Slide Templates (Phase 4) ----
+
+  ipcMain.handle('template:list', () => wrapIpc(() => libraryService!.listTemplates()));
+
+  ipcMain.handle('template:save', (_event, rawTemplate: unknown) =>
+    wrapIpc(async () => {
+      const validated = validateTemplateInput(rawTemplate);
+      const saved = await libraryService!.saveTemplate(validated);
+      displayService?.broadcastTemplates(libraryService!.listTemplates());
+      return saved;
+    }),
+  );
+
+  ipcMain.handle('template:delete', (_event, rawId: unknown) =>
+    wrapIpc(async () => {
+      const templateId = validateIdString(rawId, 'template ID');
+      await libraryService!.deleteTemplate(templateId);
+      const next = libraryService!.listTemplates();
+      displayService?.broadcastTemplates(next);
+      return next;
+    }),
+  );
+
+  // ---- Media Library (Phase 4) ----
+
+  ipcMain.handle('media:getLibrary', () =>
+    wrapIpc(() => libraryService!.getMediaService().getLibrary()),
+  );
+
+  ipcMain.handle('media:importDialog', () =>
+    wrapIpc(async () => {
+      if (!mainWindow) return null;
+      const extensions = ALLOWED_MEDIA_EXTENSIONS.map((ext) => ext.slice(1));
+      const result = await dialog.showOpenDialog(mainWindow, {
+        title: 'Import Background Images or Videos',
+        filters: [
+          { name: 'Images & Videos', extensions },
+          { name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] },
+          { name: 'Videos', extensions: ['mp4', 'webm', 'mov', 'm4v'] },
+        ],
+        properties: ['openFile', 'multiSelections'],
+      });
+      if (result.canceled || result.filePaths.length === 0) return null;
+
+      const mediaService = libraryService!.getMediaService();
+      const imported: MediaItem[] = [];
+      const rejected: string[] = [];
+      for (const filePath of result.filePaths) {
+        try {
+          imported.push(mediaService.importMediaFile(filePath));
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Invalid file.';
+          rejected.push(`${path.basename(filePath)}: ${msg}`);
+        }
+      }
+      return { imported, rejected };
+    }),
+  );
+
+  ipcMain.handle('media:updateItem', (_event, payload: unknown) =>
+    wrapIpc(() => {
+      const rawObj = typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : {};
+      const itemId = validateIdString(rawObj.itemId, 'media item ID');
+      return libraryService!.getMediaService().updateMediaItem(itemId, rawObj.patch);
+    }),
+  );
+
+  ipcMain.handle('media:deleteItem', (_event, rawId: unknown) =>
+    wrapIpc(() => {
+      const itemId = validateIdString(rawId, 'media item ID');
+      const mediaService = libraryService!.getMediaService();
+      mediaService.deleteMediaItem(itemId);
+      return mediaService.getLibrary();
+    }),
+  );
+
+  ipcMain.handle('media:createPlaylist', (_event, rawName: unknown) =>
+    wrapIpc(() => {
+      const name = validateMediaPlaylistName(rawName);
+      return libraryService!.getMediaService().createPlaylist(name);
+    }),
+  );
+
+  ipcMain.handle('media:renamePlaylist', (_event, payload: unknown) =>
+    wrapIpc(() => {
+      const rawObj = typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : {};
+      const playlistId = validateIdString(rawObj.playlistId, 'media playlist ID');
+      const name = validateMediaPlaylistName(rawObj.name);
+      return libraryService!.getMediaService().renamePlaylist(playlistId, name);
+    }),
+  );
+
+  ipcMain.handle('media:deletePlaylist', (_event, rawId: unknown) =>
+    wrapIpc(() => {
+      const playlistId = validateIdString(rawId, 'media playlist ID');
+      const mediaService = libraryService!.getMediaService();
+      mediaService.deletePlaylist(playlistId);
+      return mediaService.getLibrary();
+    }),
+  );
+
+  ipcMain.handle('media:addToPlaylist', (_event, payload: unknown) =>
+    wrapIpc(() => {
+      const rawObj = typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : {};
+      const playlistId = validateIdString(rawObj.playlistId, 'media playlist ID');
+      const itemId = validateIdString(rawObj.itemId, 'media item ID');
+      return libraryService!.getMediaService().addItemToPlaylist(playlistId, itemId);
+    }),
+  );
+
+  ipcMain.handle('media:removeFromPlaylist', (_event, payload: unknown) =>
+    wrapIpc(() => {
+      const rawObj = typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : {};
+      const playlistId = validateIdString(rawObj.playlistId, 'media playlist ID');
+      const itemId = validateIdString(rawObj.itemId, 'media item ID');
+      return libraryService!.getMediaService().removeItemFromPlaylist(playlistId, itemId);
+    }),
+  );
+
+  ipcMain.handle('media:cleanupUnlinked', (_event, rawExtra: unknown) =>
+    wrapIpc(() => {
+      const extra = Array.isArray(rawExtra)
+        ? rawExtra.filter((x): x is string => typeof x === 'string' && isSafeMediaFilename(x))
+        : [];
+      return libraryService!.getMediaService().cleanUpUnlinkedMedia({
+        extraReferencedFilenames: extra,
+      });
+    }),
+  );
+
+  ipcMain.handle('media:openFolder', () =>
+    wrapIpc(async () => {
+      const mediaDir = libraryService!.getMediaDir();
+      fs.mkdirSync(mediaDir, { recursive: true });
+      const errMsg = await shell.openPath(mediaDir);
+      if (errMsg) {
+        throw new Error(`Could not open media folder: ${errMsg}`);
+      }
+    }),
+  );
+
+  ipcMain.handle('media:ended', (_event, payload: unknown) =>
+    wrapIpc(() => {
+      const rawObj = typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : {};
+      const itemId = validateIdString(rawObj.itemId, 'media item ID');
+      const revision =
+        typeof rawObj.revision === 'number' && Number.isInteger(rawObj.revision) && rawObj.revision >= 0
+          ? rawObj.revision
+          : -1;
+      if (revision < 0) return;
+      const dedupeKey = `${itemId}:${revision}`;
+      if (lastForwardedMediaEndedKey === dedupeKey) return;
+      lastForwardedMediaEndedKey = dedupeKey;
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('media:ended', { itemId, revision });
+      }
     }),
   );
 
@@ -651,6 +832,13 @@ if (!gotLock) {
 
     const snapshot = await libraryService.initialize({ createStartupBackup: true });
 
+    // Register strict cdmedia:// local media handler (blocks traversal, symlinks, disallowed extensions)
+    protocol.handle('cdmedia', (request) => {
+      const mediaDir = libraryService!.getMediaDir();
+      const rangeHeader = request.headers.get('range');
+      return serveCdmediaResponse(request.url, mediaDir, rangeHeader);
+    });
+
     displayService = new DisplayService({
       preloadPath: getPreloadPath(),
       projectorHtmlPath: path.join(getDistDir(), 'projector.html'),
@@ -661,6 +849,7 @@ if (!gotLock) {
       },
     });
     displayService.broadcastSettings(sanitizeSettingsForRenderer(snapshot.settings));
+    displayService.broadcastTemplates(libraryService.listTemplates());
 
     ipadServer = new IpadServer({
       webRootDir: getIpadWebDir(),

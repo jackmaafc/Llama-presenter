@@ -52,7 +52,13 @@ export function validateZipEntryPath(rawEntryPath: string): { safe: boolean; nor
 
 /** Checks whether a normalized library-relative path is allowed in a ChurchDesk backup/export ZIP. */
 export function isAllowedLibraryZipPath(normalizedPath: string): boolean {
-  if (normalizedPath === 'settings.json') return true;
+  if (
+    normalizedPath === 'settings.json' ||
+    normalizedPath === 'templates.json' ||
+    normalizedPath === 'media-library.json'
+  ) {
+    return true;
+  }
   if (normalizedPath.startsWith('songs/') && normalizedPath.endsWith('.cho')) {
     const parts = normalizedPath.split('/');
     if (parts.length !== 2) return false;

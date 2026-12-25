@@ -7,6 +7,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import type { SlideTemplate } from '@shared/templates';
 import type {
   DisplayInfo,
   LanguagePack,
@@ -19,6 +20,7 @@ interface DisplayModalProps {
   outputs: OutputConfig[];
   openOutputIds: string[];
   languages: LanguagePack[];
+  templates: SlideTemplate[];
   initialCategory?: OutputCategory;
   onClose: () => void;
   onRefreshDisplays: () => void;
@@ -35,6 +37,7 @@ export const DisplayModal: React.FC<DisplayModalProps> = ({
   outputs,
   openOutputIds,
   languages,
+  templates,
   initialCategory,
   onClose,
   onRefreshDisplays,
@@ -376,6 +379,27 @@ export const DisplayModal: React.FC<DisplayModalProps> = ({
                     >
                       <option value="center">Center</option>
                       <option value="left">Left</option>
+                    </select>
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor="out-template">Slide Template</label>
+                    <select
+                      id="out-template"
+                      className="select"
+                      value={selected.templateId || 'classic-dark'}
+                      onChange={(e) =>
+                        updateOne(selected.id, {
+                          templateId: e.target.value || null,
+                        })
+                      }
+                    >
+                      {templates.map((tpl) => (
+                        <option key={tpl.id} value={tpl.id}>
+                          {tpl.name}
+                          {tpl.builtIn ? ' (Built-in)' : ' (Custom)'}
+                        </option>
+                      ))}
                     </select>
                   </div>
                 </div>

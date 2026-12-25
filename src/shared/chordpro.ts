@@ -1,4 +1,9 @@
 import { SECTION_TYPES } from './defaults';
+import {
+  parseTransitionDirective,
+  serializeTransitionDirective,
+  type TransitionSettings,
+} from './transitions';
 import type { ParsedChordLine, SectionType, Song, SongSection, SongSlide } from './types';
 
 const VALID_SECTION_TYPE_SET = new Set<string>(SECTION_TYPES);
@@ -251,6 +256,8 @@ export function parseChordPro(content: string, filename = 'untitled.cho', update
   let sectionOrder: string[] = [];
   let notes = '';
   let primaryLang = 'en';
+  let templateId: string | undefined;
+  let transition: TransitionSettings | null = null;
 
   const sections: SongSection[] = [];
   const sectionById = new Map<string, SongSection>();
@@ -398,6 +405,20 @@ export function parseChordPro(content: string, filename = 'untitled.cho', update
               ? `${notes}\n${unescapeDirectiveValue(dirVal)}`
               : unescapeDirectiveValue(dirVal);
             break;
+          case 'x_template': {
+            const cleanTpl = unescapeDirectiveValue(dirVal)
+              .trim()
+              .toLowerCase()
+              .replace(/[^a-z0-9_-]/g, '')
+              .slice(0, 60);
+            if (cleanTpl) templateId = cleanTpl;
+            break;
+          }
+          case 'x_transition': {
+            const parsedTr = parseTransitionDirective(unescapeDirectiveValue(dirVal));
+            if (parsedTr) transition = parsedTr;
+            break;
+          }
           default:
             break;
         }
@@ -455,6 +476,8 @@ export function parseChordPro(content: string, filename = 'untitled.cho', update
     sectionOrder: finalOrder,
     notes,
     primaryLang,
+    ...(templateId ? { templateId } : {}),
+    ...(transition ? { transition } : {}),
     sections,
     updatedAt,
   };
@@ -490,6 +513,15 @@ export function serializeChordPro(song: Song): string {
   }
   if (song.notes.trim()) {
     lines.push(`{x_notes: ${escapeDirectiveValue(song.notes.trim())}}`);
+  }
+  if (song.templateId && song.templateId.trim()) {
+    const cleanTpl = song.templateId.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 60);
+    if (cleanTpl) {
+      lines.push(`{x_template: ${cleanTpl}}`);
+    }
+  }
+  if (song.transition) {
+    lines.push(`{x_transition: ${serializeTransitionDirective(song.transition)}}`);
   }
 
   for (const section of song.sections) {

@@ -1,5 +1,5 @@
 import React from 'react';
-import { BookOpen, FilePlus2, Monitor, Music2, Settings, Smartphone, Sparkles } from 'lucide-react';
+import { BookOpen, FilePlus2, LayoutTemplate, Monitor, Music2, Settings, Smartphone, Sparkles } from 'lucide-react';
 import { Logo } from './Logo';
 
 export type WorkspaceMode = 'show' | 'scripture';
@@ -13,6 +13,7 @@ interface TopBarProps {
   onSelectWorkspace: (mode: WorkspaceMode) => void;
   onNewSong: () => void;
   onQuickImport: () => void;
+  onOpenTemplates: () => void;
   onOpenIpadChords: () => void;
   onOpenDisplay: () => void;
   onOpenSettings: () => void;
@@ -27,6 +28,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onSelectWorkspace,
   onNewSong,
   onQuickImport,
+  onOpenTemplates,
   onOpenIpadChords,
   onOpenDisplay,
   onOpenSettings,
@@ -37,7 +39,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         <div className="brand">
           <Logo size={26} />
           <span className="brand-name">ChurchDesk</span>
-          <span className="brand-badge">Phase 3</span>
+          <span className="brand-badge">Phase 4</span>
         </div>
 
         <button
@@ -78,6 +80,16 @@ export const TopBar: React.FC<TopBarProps> = ({
         >
           <FilePlus2 size={14} />
           <span>New Song</span>
+        </button>
+
+        <button
+          type="button"
+          className="nav-pill"
+          onClick={onOpenTemplates}
+          title="Customize slide templates, fonts, colors, outlines, and plates"
+        >
+          <LayoutTemplate size={14} />
+          <span>Templates</span>
         </button>
       </div>
 

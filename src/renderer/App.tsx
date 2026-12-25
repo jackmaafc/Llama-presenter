@@ -8,6 +8,25 @@ import {
   type BibleVerseCard,
 } from '@shared/bible';
 import { expandSongSlides, slugifySongId } from '@shared/chordpro';
+import {
+  BUILT_IN_GRADIENTS,
+  createEmptyMediaLibrary,
+  toMediaBackgroundState,
+  type MediaItem,
+  type MediaLibraryData,
+} from '@shared/media';
+import {
+  BUILT_IN_TEMPLATES,
+  type SlideTemplate,
+} from '@shared/templates';
+import {
+  DEFAULT_LYRIC_TRANSITION,
+  DEFAULT_MEDIA_TRANSITION,
+  DEFAULT_TRANSITION_FAVORITES,
+  resolveEffectiveTransition,
+  type TransitionFavorite,
+  type TransitionSettings,
+} from '@shared/transitions';
 import type {
   AppSettings,
   BackupEntry,
@@ -31,12 +50,15 @@ import { DisplayModal } from './components/DisplayModal';
 import { IpadChordModal } from './components/IpadChordModal';
 import { LeftRail } from './components/LeftRail';
 import { LibrarySidebar } from './components/LibrarySidebar';
+import { MediaInspectorModal } from './components/MediaInspectorModal';
+import { MediaTray } from './components/MediaTray';
 import { PlaylistModal } from './components/PlaylistModal';
 import { RightOutputRail } from './components/RightOutputRail';
 import { ScriptureView, type ScripturePassageBlock } from './components/ScriptureView';
 import { SettingsModal, type SettingsTab } from './components/SettingsModal';
 import { SongEditorModal } from './components/SongEditorModal';
 import { SongGridView } from './components/SongGridView';
+import { TemplateEditorModal } from './components/TemplateEditorModal';
 import { TopBar, type WorkspaceMode } from './components/TopBar';
 import { getApi } from './utils/api';
 
@@ -75,6 +97,10 @@ const INITIAL_LIVE_STATE: LiveState = {
   totalSlides: 0,
   slide: null,
   cleared: true,
+  backgroundMedia: null,
+  lyricTransition: { ...DEFAULT_LYRIC_TRANSITION },
+  mediaTransition: { ...DEFAULT_MEDIA_TRANSITION },
+  songTemplateId: null,
   updatedAt: Date.now(),
 };
 
@@ -128,6 +154,21 @@ export const App: React.FC = () => {
   const [bibleSearchHits, setBibleSearchHits] = useState<BibleSearchHit[]>([]);
   const [bibleSearchBusy, setBibleSearchBusy] = useState(false);
 
+  // Phase 4: Templates & Media Library state
+  const [templates, setTemplates] = useState<SlideTemplate[]>(BUILT_IN_TEMPLATES);
+  const [mediaLibrary, setMediaLibrary] = useState<MediaLibraryData>(() => ({
+    ...createEmptyMediaLibrary(),
+    items: BUILT_IN_GRADIENTS.map((g) => ({ ...g })),
+  }));
+  const mediaRevisionRef = useRef(1);
+  const mediaTrayOrderRef = useRef<string[]>([]);
+  const lastAutoAdvancedMediaKeyRef = useRef<string>('');
+  const liveStateRef = useRef<LiveState>(liveState);
+  liveStateRef.current = liveState;
+  const mediaLibraryRef = useRef<MediaLibraryData>(mediaLibrary);
+  mediaLibraryRef.current = mediaLibrary;
+  const globalMediaTransitionRef = useRef<TransitionSettings>(DEFAULT_MEDIA_TRANSITION);
+
   // Modals
   const [songEditorState, setSongEditorState] = useState<{
     mode: 'new' | 'edit' | 'quick-import';
@@ -145,6 +186,8 @@ export const App: React.FC = () => {
   const [ipadModalOpen, setIpadModalOpen] = useState(false);
   const [bibleBrowseOpen, setBibleBrowseOpen] = useState(false);
   const [bibleImportOpen, setBibleImportOpen] = useState(false);
+  const [templateModalOpen, setTemplateModalOpen] = useState(false);
+  const [inspectingMediaId, setInspectingMediaId] = useState<string | null>(null);
 
   const [toast, setToast] = useState<ToastState | null>(null);
   const toastTimer = useRef<number | null>(null);
@@ -163,6 +206,8 @@ export const App: React.FC = () => {
     indexBuiltAt: string | null;
     indexSongCount: number;
     bibles?: BibleTranslationSummary[];
+    templates?: SlideTemplate[];
+    mediaLibrary?: MediaLibraryData;
   }) => {
     setSettings(snap.settings);
     setSongs(snap.songs);
@@ -170,6 +215,12 @@ export const App: React.FC = () => {
     setBackups(snap.backups);
     setIndexBuiltAt(snap.indexBuiltAt);
     setIndexSongCount(snap.indexSongCount);
+    if (Array.isArray(snap.templates)) {
+      setTemplates(snap.templates);
+    }
+    if (snap.mediaLibrary) {
+      setMediaLibrary(snap.mediaLibrary);
+    }
     if (Array.isArray(snap.bibles)) {
       setBibles(snap.bibles);
       setSelectedTranslationId((prev) => {
@@ -301,6 +352,7 @@ export const App: React.FC = () => {
   const slides = useMemo(() => (selectedSong ? expandSongSlides(selectedSong) : []), [selectedSong]);
 
   const publishLive = useCallback(async (next: LiveState) => {
+    liveStateRef.current = next;
     setLiveState(next);
     try {
       await getApi().publishLiveState(next);
@@ -323,21 +375,86 @@ export const App: React.FC = () => {
     [showToast],
   );
 
+  const globalLyricTransition: TransitionSettings =
+    settings?.defaultLyricTransition || DEFAULT_LYRIC_TRANSITION;
+  const globalMediaTransition: TransitionSettings =
+    settings?.defaultMediaTransition || DEFAULT_MEDIA_TRANSITION;
+  globalMediaTransitionRef.current = globalMediaTransition;
+  const transitionFavorites: TransitionFavorite[] =
+    settings?.transitionFavorites || DEFAULT_TRANSITION_FAVORITES;
+
+  const handleMediaEnded = useCallback(
+    (itemId: string, revision: number) => {
+      const current = liveStateRef.current;
+      const active = current.backgroundMedia;
+      if (!active || active.itemId !== itemId || active.revision !== revision) return;
+      if (active.playback !== 'next') return;
+      const dedupeKey = `${itemId}:${revision}`;
+      if (lastAutoAdvancedMediaKeyRef.current === dedupeKey) return;
+      lastAutoAdvancedMediaKeyRef.current = dedupeKey;
+
+      const libItems = mediaLibraryRef.current.items;
+      const byId = new Map(libItems.map((it) => [it.id, it]));
+      const orderedIds =
+        mediaTrayOrderRef.current.length > 0
+          ? mediaTrayOrderRef.current.filter((id) => byId.has(id))
+          : libItems.map((it) => it.id);
+      if (orderedIds.length < 2) return;
+
+      const idx = orderedIds.indexOf(itemId);
+      const nextId = idx >= 0 ? orderedIds[(idx + 1) % orderedIds.length] : orderedIds[0];
+      const nextItem = byId.get(nextId);
+      if (!nextItem || nextItem.id === itemId) return;
+
+      mediaRevisionRef.current += 1;
+      const bgState = toMediaBackgroundState(nextItem, mediaRevisionRef.current);
+      void publishLive({
+        ...current,
+        backgroundMedia: bgState,
+        mediaTransition: globalMediaTransitionRef.current,
+        updatedAt: Date.now(),
+      });
+    },
+    [publishLive],
+  );
+
+  useEffect(() => {
+    let unsubEnded: (() => void) | undefined;
+    try {
+      unsubEnded = getApi().onMediaEnded(({ itemId, revision }) => {
+        handleMediaEnded(itemId, revision);
+      });
+    } catch {
+      // Non-Electron fallback
+    }
+    return () => {
+      unsubEnded?.();
+    };
+  }, [handleMediaEnded]);
+
   const handleSlideClick = useCallback(
     (slide: SongSlide) => {
       if (!selectedSong) return;
+      const cur = liveStateRef.current;
       const isAlreadyLive =
-        !liveState.cleared &&
-        liveState.songId === selectedSong.id &&
-        liveState.activeSlideIndex === slide.index;
+        !cur.cleared &&
+        cur.songId === selectedSong.id &&
+        cur.activeSlideIndex === slide.index;
+
+      const lyricTransition = resolveEffectiveTransition(
+        selectedSong.transition,
+        globalLyricTransition,
+      );
 
       // Verified Studio behavior: clicking the already-live slide card clears the lyric layer
       if (isAlreadyLive) {
         void publishLive({
-          ...liveState,
+          ...cur,
           activeSlideIndex: null,
           slide: null,
           cleared: true,
+          lyricTransition,
+          mediaTransition: globalMediaTransition,
           updatedAt: Date.now(),
         });
         return;
@@ -352,21 +469,64 @@ export const App: React.FC = () => {
         totalSlides: slides.length,
         slide,
         cleared: false,
+        backgroundMedia: cur.backgroundMedia ?? null,
+        lyricTransition,
+        mediaTransition: globalMediaTransition,
+        songTemplateId: selectedSong.templateId || null,
         updatedAt: Date.now(),
       });
     },
-    [activePlaylistId, activePlaylistItemId, liveState, publishLive, selectedSong, slides.length],
+    [
+      activePlaylistId,
+      activePlaylistItemId,
+      globalLyricTransition,
+      globalMediaTransition,
+      publishLive,
+      selectedSong,
+      slides.length,
+    ],
   );
 
   const handleClearLyrics = useCallback(() => {
+    const cur = liveStateRef.current;
     void publishLive({
-      ...liveState,
+      ...cur,
       activeSlideIndex: null,
       slide: null,
       cleared: true,
       updatedAt: Date.now(),
     });
-  }, [liveState, publishLive]);
+  }, [publishLive]);
+
+  const handleClearMedia = useCallback(() => {
+    const cur = liveStateRef.current;
+    void publishLive({
+      ...cur,
+      backgroundMedia: null,
+      mediaTransition: globalMediaTransition,
+      updatedAt: Date.now(),
+    });
+  }, [globalMediaTransition, publishLive]);
+
+  const handleSelectMedia = useCallback(
+    (item: MediaItem) => {
+      const cur = liveStateRef.current;
+      // Clicking the active media item again clears the background layer
+      if (cur.backgroundMedia?.itemId === item.id) {
+        handleClearMedia();
+        return;
+      }
+      mediaRevisionRef.current += 1;
+      const bgState = toMediaBackgroundState(item, mediaRevisionRef.current);
+      void publishLive({
+        ...cur,
+        backgroundMedia: bgState,
+        mediaTransition: globalMediaTransition,
+        updatedAt: Date.now(),
+      });
+    },
+    [globalMediaTransition, handleClearMedia, publishLive],
+  );
 
   const handleSaveSettingsPatch = useCallback(
     async (patch: Partial<AppSettings>) => {
@@ -381,13 +541,22 @@ export const App: React.FC = () => {
   );
 
   const handleClearEverything = useCallback(() => {
-    handleClearLyrics();
+    const cur = liveStateRef.current;
+    void publishLive({
+      ...cur,
+      activeSlideIndex: null,
+      slide: null,
+      cleared: true,
+      backgroundMedia: null,
+      mediaTransition: globalMediaTransition,
+      updatedAt: Date.now(),
+    });
     if (settings) {
       const blankedOutputs = settings.outputs.map((o) => ({ ...o, blanked: true }));
       void handleSaveSettingsPatch({ outputs: blankedOutputs });
     }
-    showToast('All screens cleared.', 'info');
-  }, [handleClearLyrics, handleSaveSettingsPatch, settings, showToast]);
+    showToast('All screens cleared (lyrics & background media).', 'info');
+  }, [globalMediaTransition, handleSaveSettingsPatch, publishLive, settings, showToast]);
 
   const handleToggleBlankOutput = useCallback(
     (outputId: string) => {
@@ -548,15 +717,16 @@ export const App: React.FC = () => {
 
   const handleVerseCardClick = useCallback(
     (block: ScripturePassageBlock, card: BibleVerseCard, index: number) => {
+      const cur = liveStateRef.current;
       const liveSongId = `scripture:${block.id}`;
       const isAlreadyLive =
-        !liveState.cleared &&
-        liveState.songId === liveSongId &&
-        liveState.activeSlideIndex === index;
+        !cur.cleared &&
+        cur.songId === liveSongId &&
+        cur.activeSlideIndex === index;
 
       if (isAlreadyLive) {
         void publishLive({
-          ...liveState,
+          ...cur,
           activeSlideIndex: null,
           slide: null,
           cleared: true,
@@ -575,10 +745,21 @@ export const App: React.FC = () => {
         totalSlides: block.cards.length,
         slide,
         cleared: false,
+        backgroundMedia: cur.backgroundMedia ?? null,
+        lyricTransition: globalLyricTransition,
+        mediaTransition: globalMediaTransition,
+        songTemplateId: null,
         updatedAt: Date.now(),
       });
     },
-    [activePlaylistId, activePlaylistItemId, buildScriptureSlide, liveState, publishLive],
+    [
+      activePlaylistId,
+      activePlaylistItemId,
+      buildScriptureSlide,
+      globalLyricTransition,
+      globalMediaTransition,
+      publishLive,
+    ],
   );
 
   const handleAddAdjacentVerse = useCallback(
@@ -817,6 +998,10 @@ export const App: React.FC = () => {
         totalSlides: activeScriptureBlock.cards.length,
         slide: buildScriptureSlide(activeScriptureBlock, card, nextIdx),
         cleared: false,
+        backgroundMedia: liveState.backgroundMedia ?? null,
+        lyricTransition: globalLyricTransition,
+        mediaTransition: globalMediaTransition,
+        songTemplateId: null,
         updatedAt: Date.now(),
       });
       return;
@@ -838,9 +1023,24 @@ export const App: React.FC = () => {
       totalSlides: slides.length,
       slide: target,
       cleared: false,
+      backgroundMedia: liveState.backgroundMedia ?? null,
+      lyricTransition: resolveEffectiveTransition(selectedSong.transition, globalLyricTransition),
+      mediaTransition: globalMediaTransition,
+      songTemplateId: selectedSong.templateId || null,
       updatedAt: Date.now(),
     });
-  }, [activePlaylistId, activePlaylistItemId, activeScriptureBlock, buildScriptureSlide, liveState, publishLive, selectedSong, slides]);
+  }, [
+    activePlaylistId,
+    activePlaylistItemId,
+    activeScriptureBlock,
+    buildScriptureSlide,
+    globalLyricTransition,
+    globalMediaTransition,
+    liveState,
+    publishLive,
+    selectedSong,
+    slides,
+  ]);
 
   const handleNextSlide = useCallback(() => {
     if (activeScriptureBlock) {
@@ -859,6 +1059,10 @@ export const App: React.FC = () => {
         totalSlides: activeScriptureBlock.cards.length,
         slide: buildScriptureSlide(activeScriptureBlock, card, nextIdx),
         cleared: false,
+        backgroundMedia: liveState.backgroundMedia ?? null,
+        lyricTransition: globalLyricTransition,
+        mediaTransition: globalMediaTransition,
+        songTemplateId: null,
         updatedAt: Date.now(),
       });
       return;
@@ -880,9 +1084,24 @@ export const App: React.FC = () => {
       totalSlides: slides.length,
       slide: target,
       cleared: false,
+      backgroundMedia: liveState.backgroundMedia ?? null,
+      lyricTransition: resolveEffectiveTransition(selectedSong.transition, globalLyricTransition),
+      mediaTransition: globalMediaTransition,
+      songTemplateId: selectedSong.templateId || null,
       updatedAt: Date.now(),
     });
-  }, [activePlaylistId, activePlaylistItemId, activeScriptureBlock, buildScriptureSlide, liveState, publishLive, selectedSong, slides]);
+  }, [
+    activePlaylistId,
+    activePlaylistItemId,
+    activeScriptureBlock,
+    buildScriptureSlide,
+    globalLyricTransition,
+    globalMediaTransition,
+    liveState,
+    publishLive,
+    selectedSong,
+    slides,
+  ]);
 
   // Global keyboard navigation (disabled while typing or when any modal is open)
   const anyModalOpen =
@@ -892,7 +1111,9 @@ export const App: React.FC = () => {
     settingsModalState.open ||
     ipadModalOpen ||
     bibleBrowseOpen ||
-    bibleImportOpen;
+    bibleImportOpen ||
+    templateModalOpen ||
+    Boolean(inspectingMediaId);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -945,6 +1166,8 @@ export const App: React.FC = () => {
           songTitle: saved.title,
           totalSlides: updatedSlides.length,
           slide,
+          songTemplateId: saved.templateId || null,
+          lyricTransition: resolveEffectiveTransition(saved.transition, globalLyricTransition),
           updatedAt: Date.now(),
         });
       }
@@ -1252,6 +1475,179 @@ export const App: React.FC = () => {
     return res.data ?? null;
   };
 
+  // ---- Phase 4: Templates, Transitions & Media Library handlers ----
+
+  const handleSaveTemplate = async (template: SlideTemplate) => {
+    const res = await getApi().saveTemplate(template);
+    if (!res.ok || !res.data) {
+      throw new Error(res.error || 'Could not save template.');
+    }
+    const listRes = await getApi().listTemplates();
+    if (listRes.ok && listRes.data) setTemplates(listRes.data);
+    showToast(`Saved template "${res.data.name}".`, 'success');
+  };
+
+  const handleDeleteTemplate = async (templateId: string) => {
+    const res = await getApi().deleteTemplate(templateId);
+    if (!res.ok || !res.data) {
+      throw new Error(res.error || 'Could not delete template.');
+    }
+    setTemplates(res.data);
+    showToast('Custom template deleted.', 'info');
+  };
+
+  const handleUpdateSongOverrides = async (
+    song: Song,
+    patch: { templateId?: string | null; transition?: TransitionSettings | null },
+  ) => {
+    const nextSong: Song = { ...song };
+    if (patch.templateId !== undefined) {
+      if (patch.templateId) nextSong.templateId = patch.templateId;
+      else delete nextSong.templateId;
+    }
+    if (patch.transition !== undefined) {
+      nextSong.transition = patch.transition;
+    }
+    const res = await getApi().saveSong(nextSong, false);
+    if (!res.ok || !res.data) {
+      showToast(res.error || 'Could not save song override.', 'error');
+      return;
+    }
+    const saved = res.data;
+    setSelectedSong(saved);
+    if (liveState.songId === saved.id) {
+      void publishLive({
+        ...liveState,
+        songTemplateId: saved.templateId || null,
+        lyricTransition: resolveEffectiveTransition(saved.transition, globalLyricTransition),
+        updatedAt: Date.now(),
+      });
+    }
+  };
+
+  const handleSaveTransitionFavorite = (name: string, tr: TransitionSettings) => {
+    const nextFav: TransitionFavorite = {
+      id: `fav-${Date.now().toString(36)}`,
+      name,
+      preset: tr.preset,
+      durationMs: tr.durationMs,
+      easing: tr.easing,
+    };
+    const next = [...transitionFavorites, nextFav].slice(-20);
+    void handleSaveSettingsPatch({ transitionFavorites: next });
+    showToast(`Saved transition favorite "${name}".`, 'success');
+  };
+
+  const handleDeleteTransitionFavorite = (favId: string) => {
+    const next = transitionFavorites.filter((f) => f.id !== favId);
+    void handleSaveSettingsPatch({ transitionFavorites: next });
+  };
+
+  const handleRefreshMediaLibrary = async () => {
+    const res = await getApi().getMediaLibrary();
+    if (res.ok && res.data) {
+      setMediaLibrary(res.data);
+    }
+  };
+
+  const handleImportMedia = async () => {
+    const res = await getApi().importMediaDialog();
+    if (!res.ok) {
+      showToast(res.error || 'Could not import media.', 'error');
+      return;
+    }
+    if (!res.data) return;
+    await handleRefreshMediaLibrary();
+    const { imported, rejected } = res.data;
+    if (imported.length > 0 && rejected.length === 0) {
+      showToast(`Imported ${imported.length} media file(s).`, 'success');
+    } else if (imported.length > 0 && rejected.length > 0) {
+      showToast(`Imported ${imported.length}, rejected ${rejected.length}: ${rejected[0]}`, 'info');
+    } else if (rejected.length > 0) {
+      showToast(`Rejected: ${rejected[0]}`, 'error');
+    }
+  };
+
+  const handleUpdateMediaItem = async (itemId: string, patch: Partial<MediaItem>) => {
+    const res = await getApi().updateMediaItem(itemId, patch);
+    if (!res.ok || !res.data) {
+      throw new Error(res.error || 'Could not save media changes.');
+    }
+    await handleRefreshMediaLibrary();
+    if (liveState.backgroundMedia?.itemId === itemId) {
+      const bgState = toMediaBackgroundState(res.data, liveState.backgroundMedia.revision);
+      void publishLive({
+        ...liveState,
+        backgroundMedia: bgState,
+        updatedAt: Date.now(),
+      });
+    }
+    showToast(`Updated "${res.data.name}".`, 'success');
+  };
+
+  const handleDeleteMediaItem = async (itemId: string) => {
+    const res = await getApi().deleteMediaItem(itemId);
+    if (!res.ok || !res.data) {
+      throw new Error(res.error || 'Could not delete media.');
+    }
+    setMediaLibrary(res.data);
+    if (liveState.backgroundMedia?.itemId === itemId) {
+      handleClearMedia();
+    }
+    showToast('Media deleted.', 'info');
+  };
+
+  const handleCreateMediaPlaylist = async (name: string) => {
+    const res = await getApi().createMediaPlaylist(name);
+    if (!res.ok) {
+      showToast(res.error || 'Could not create media playlist.', 'error');
+      return;
+    }
+    await handleRefreshMediaLibrary();
+    showToast(`Created media playlist "${name}".`, 'success');
+  };
+
+  const handleDeleteMediaPlaylist = async (playlistId: string) => {
+    const res = await getApi().deleteMediaPlaylist(playlistId);
+    if (!res.ok || !res.data) {
+      showToast(res.error || 'Could not delete media playlist.', 'error');
+      return;
+    }
+    setMediaLibrary(res.data);
+    showToast('Media playlist deleted.', 'info');
+  };
+
+  const handleToggleMediaPlaylistMembership = async (
+    playlistId: string,
+    itemId: string,
+    member: boolean,
+  ) => {
+    const res = member
+      ? await getApi().addMediaToPlaylist(playlistId, itemId)
+      : await getApi().removeMediaFromPlaylist(playlistId, itemId);
+    if (!res.ok) {
+      showToast(res.error || 'Could not update media playlist.', 'error');
+      return;
+    }
+    await handleRefreshMediaLibrary();
+  };
+
+  const handleCleanUpUnlinkedMedia = async () => {
+    if (!window.confirm('Remove unused files in your library media/ folder that are not listed in ChurchDesk?')) {
+      return;
+    }
+    const res = await getApi().cleanUpUnlinkedMedia();
+    if (!res.ok || !res.data) {
+      showToast(res.error || 'Clean up failed.', 'error');
+      return;
+    }
+    if (res.data.removedCount === 0) {
+      showToast('No unused media files found.', 'info');
+    } else {
+      showToast(`Cleaned up ${res.data.removedCount} unused media file(s).`, 'success');
+    }
+  };
+
   if (loading || !settings) {
     return (
       <div className="app-shell" style={{ alignItems: 'center', justifyContent: 'center' }}>
@@ -1280,6 +1676,7 @@ export const App: React.FC = () => {
         onQuickImport={() =>
           setSongEditorState({ mode: 'quick-import', song: createEmptySong('en') })
         }
+        onOpenTemplates={() => setTemplateModalOpen(true)}
         onOpenIpadChords={() => {
           void handleRefreshIpadStatus();
           setIpadModalOpen(true);
@@ -1309,96 +1706,137 @@ export const App: React.FC = () => {
           onOpenSettingsModal={() => setSettingsModalState({ open: true, tab: 'library' })}
         />
 
-        <div className="center-workspace">
-          <LibrarySidebar
-            totalSongs={songs.length}
-            searchQuery={searchQuery}
-            searchResults={searchResults}
-            selectedSongId={selectedSong?.id ?? null}
-            activePlaylistId={activePlaylistId}
-            activePlaylistItemId={activePlaylistItemId}
-            playlists={playlists}
-            onSearchChange={setSearchQuery}
-            onWebSearch={(q) => void handleWebSearch(q)}
-            onSelectSong={(id) => {
-              setWorkspace('show');
-              void handleSelectSong(id);
-            }}
-            onEditSong={(id) => void handleEditSongById(id)}
-            onAddSongToPlaylist={(id) => void handleAddSongToActivePlaylist(id)}
-            onNewSong={() => setSongEditorState({ mode: 'new', song: createEmptySong('en') })}
-            onQuickImport={() =>
-              setSongEditorState({ mode: 'quick-import', song: createEmptySong('en') })
-            }
-            onSelectPlaylist={(id) => setActivePlaylistId(id)}
-            onManagePlaylists={() => setPlaylistModalOpen(true)}
-            onSelectPlaylistItem={(plId, item) => void handleSelectPlaylistItem(plId, item)}
-            onMovePlaylistItem={(plId, idx, dir) => void handleMovePlaylistItem(plId, idx, dir)}
-            onRemovePlaylistItem={(plId, itemId) => void handleRemovePlaylistItem(plId, itemId)}
-          />
-
-          {workspace === 'scripture' ? (
-            <ScriptureView
-              primaryTranslation={primaryBibleSummary}
-              languages={settings.languages}
-              previewLanguages={previewLanguages}
-              blocks={scriptureBlocks}
-              liveState={liveState}
-              searchHits={bibleSearchHits}
-              searchQuery={bibleSearchQuery}
-              searchLastQuery={bibleSearchLastQuery}
-              searchBusy={bibleSearchBusy}
-              onSearchQueryChange={(q) => {
-                setBibleSearchQuery(q);
-                if (!q.trim()) {
-                  setBibleSearchLastQuery('');
-                  setBibleSearchHits([]);
-                }
+        <div className="center-column-with-media">
+          <div className="center-workspace">
+            <LibrarySidebar
+              totalSongs={songs.length}
+              searchQuery={searchQuery}
+              searchResults={searchResults}
+              selectedSongId={selectedSong?.id ?? null}
+              activePlaylistId={activePlaylistId}
+              activePlaylistItemId={activePlaylistItemId}
+              playlists={playlists}
+              onSearchChange={setSearchQuery}
+              onWebSearch={(q) => void handleWebSearch(q)}
+              onSelectSong={(id) => {
+                setWorkspace('show');
+                void handleSelectSong(id);
               }}
-              onRunKeywordSearch={(q) => void handleRunBibleSearch(q)}
-              onAddReference={(ref, transId) => handleAddScriptureReference(ref, transId)}
-              onOpenBrowse={() => setBibleBrowseOpen(true)}
-              onOpenImport={() => setBibleImportOpen(true)}
-              onToggleCollapseAll={() => {
-                const allCollapsed =
-                  scriptureBlocks.length > 0 && scriptureBlocks.every((b) => b.collapsed);
-                setScriptureBlocks((prev) =>
-                  prev.map((b) => ({ ...b, collapsed: !allCollapsed })),
-                );
-              }}
-              onToggleBlockCollapse={(blockId) =>
-                setScriptureBlocks((prev) =>
-                  prev.map((b) => (b.id === blockId ? { ...b, collapsed: !b.collapsed } : b)),
-                )
-              }
-              onMoveBlock={handleMoveScriptureBlock}
-              onRemoveBlock={(blockId) => {
-                if (liveState.songId === `scripture:${blockId}`) {
-                  handleClearLyrics();
-                }
-                setScriptureBlocks((prev) => prev.filter((b) => b.id !== blockId));
-              }}
-              onAddBlockToPlaylist={(block) => void handleAddScriptureBlockToPlaylist(block)}
-              onVerseCardClick={handleVerseCardClick}
-              onAddAdjacentVerse={(blockId, dir) => void handleAddAdjacentVerse(blockId, dir)}
-              onJoinWithNext={handleJoinWithNext}
-              onSplitCard={handleSplitCard}
-              onRemoveVerseCard={handleRemoveVerseCard}
-            />
-          ) : (
-            <SongGridView
-              song={selectedSong}
-              slides={slides}
-              groups={settings.groups}
-              languages={settings.languages}
-              previewLanguages={previewLanguages}
-              liveState={liveState}
-              onSlideClick={handleSlideClick}
-              onEditSong={(song) => setSongEditorState({ mode: 'edit', song })}
-              onDeleteSong={(song) => void handleDeleteSong(song)}
+              onEditSong={(id) => void handleEditSongById(id)}
+              onAddSongToPlaylist={(id) => void handleAddSongToActivePlaylist(id)}
               onNewSong={() => setSongEditorState({ mode: 'new', song: createEmptySong('en') })}
+              onQuickImport={() =>
+                setSongEditorState({ mode: 'quick-import', song: createEmptySong('en') })
+              }
+              onSelectPlaylist={(id) => setActivePlaylistId(id)}
+              onManagePlaylists={() => setPlaylistModalOpen(true)}
+              onSelectPlaylistItem={(plId, item) => void handleSelectPlaylistItem(plId, item)}
+              onMovePlaylistItem={(plId, idx, dir) => void handleMovePlaylistItem(plId, idx, dir)}
+              onRemovePlaylistItem={(plId, itemId) => void handleRemovePlaylistItem(plId, itemId)}
             />
-          )}
+
+            {workspace === 'scripture' ? (
+              <ScriptureView
+                primaryTranslation={primaryBibleSummary}
+                languages={settings.languages}
+                previewLanguages={previewLanguages}
+                blocks={scriptureBlocks}
+                liveState={liveState}
+                searchHits={bibleSearchHits}
+                searchQuery={bibleSearchQuery}
+                searchLastQuery={bibleSearchLastQuery}
+                searchBusy={bibleSearchBusy}
+                onSearchQueryChange={(q) => {
+                  setBibleSearchQuery(q);
+                  if (!q.trim()) {
+                    setBibleSearchLastQuery('');
+                    setBibleSearchHits([]);
+                  }
+                }}
+                onRunKeywordSearch={(q) => void handleRunBibleSearch(q)}
+                onAddReference={(ref, transId) => handleAddScriptureReference(ref, transId)}
+                onOpenBrowse={() => setBibleBrowseOpen(true)}
+                onOpenImport={() => setBibleImportOpen(true)}
+                onToggleCollapseAll={() => {
+                  const allCollapsed =
+                    scriptureBlocks.length > 0 && scriptureBlocks.every((b) => b.collapsed);
+                  setScriptureBlocks((prev) =>
+                    prev.map((b) => ({ ...b, collapsed: !allCollapsed })),
+                  );
+                }}
+                onToggleBlockCollapse={(blockId) =>
+                  setScriptureBlocks((prev) =>
+                    prev.map((b) => (b.id === blockId ? { ...b, collapsed: !b.collapsed } : b)),
+                  )
+                }
+                onMoveBlock={handleMoveScriptureBlock}
+                onRemoveBlock={(blockId) => {
+                  if (liveState.songId === `scripture:${blockId}`) {
+                    handleClearLyrics();
+                  }
+                  setScriptureBlocks((prev) => prev.filter((b) => b.id !== blockId));
+                }}
+                onAddBlockToPlaylist={(block) => void handleAddScriptureBlockToPlaylist(block)}
+                onVerseCardClick={handleVerseCardClick}
+                onAddAdjacentVerse={(blockId, dir) => void handleAddAdjacentVerse(blockId, dir)}
+                onJoinWithNext={handleJoinWithNext}
+                onSplitCard={handleSplitCard}
+                onRemoveVerseCard={handleRemoveVerseCard}
+              />
+            ) : (
+              <SongGridView
+                song={selectedSong}
+                slides={slides}
+                groups={settings.groups}
+                languages={settings.languages}
+                templates={templates}
+                previewLanguages={previewLanguages}
+                liveState={liveState}
+                globalLyricTransition={globalLyricTransition}
+                transitionFavorites={transitionFavorites}
+                onSlideClick={handleSlideClick}
+                onEditSong={(song) => setSongEditorState({ mode: 'edit', song })}
+                onDeleteSong={(song) => void handleDeleteSong(song)}
+                onNewSong={() => setSongEditorState({ mode: 'new', song: createEmptySong('en') })}
+                onUpdateSongOverrides={(song, patch) => void handleUpdateSongOverrides(song, patch)}
+                onSaveTransitionFavorite={handleSaveTransitionFavorite}
+                onDeleteTransitionFavorite={handleDeleteTransitionFavorite}
+              />
+            )}
+          </div>
+
+          <MediaTray
+            library={mediaLibrary}
+            activeItemId={liveState.backgroundMedia?.itemId ?? null}
+            collapsed={Boolean(settings.mediaTrayCollapsed)}
+            cardSize={settings.mediaCardSize || 160}
+            mediaTransition={globalMediaTransition}
+            favorites={transitionFavorites}
+            onToggleCollapse={() =>
+              void handleSaveSettingsPatch({ mediaTrayCollapsed: !settings.mediaTrayCollapsed })
+            }
+            onCardSizeChange={(size) => void handleSaveSettingsPatch({ mediaCardSize: size })}
+            onSelectMedia={handleSelectMedia}
+            onClearMedia={handleClearMedia}
+            onInspectMedia={(item) => setInspectingMediaId(item.id)}
+            onImportMedia={() => void handleImportMedia()}
+            onCreatePlaylist={handleCreateMediaPlaylist}
+            onDeletePlaylist={handleDeleteMediaPlaylist}
+            onCleanUpUnlinked={handleCleanUpUnlinkedMedia}
+            onChangeMediaTransition={(next) => {
+              void handleSaveSettingsPatch({ defaultMediaTransition: next });
+              void publishLive({
+                ...liveState,
+                mediaTransition: next,
+                updatedAt: Date.now(),
+              });
+            }}
+            onSaveFavorite={handleSaveTransitionFavorite}
+            onDeleteFavorite={handleDeleteTransitionFavorite}
+            onVisibleItemsChange={(ids) => {
+              mediaTrayOrderRef.current = ids;
+            }}
+          />
         </div>
 
         <RightOutputRail
@@ -1406,6 +1844,7 @@ export const App: React.FC = () => {
           openOutputIds={openOutputIds}
           previewOutputId={previewOutputId}
           languages={settings.languages}
+          templates={templates}
           liveState={liveState}
           canPrevSlide={canPrevSlide}
           canNextSlide={canNextSlide}
@@ -1416,9 +1855,11 @@ export const App: React.FC = () => {
           onToggleBlankOutput={handleToggleBlankOutput}
           onOpenPreviewWindow={(id) => void handleOpenOutputWindow(id, true)}
           onClearLyrics={handleClearLyrics}
+          onClearMedia={handleClearMedia}
           onClearEverything={handleClearEverything}
           onPrevSlide={handlePrevSlide}
           onNextSlide={handleNextSlide}
+          onMediaEnded={handleMediaEnded}
         />
       </div>
 
@@ -1451,6 +1892,7 @@ export const App: React.FC = () => {
           outputs={settings.outputs}
           openOutputIds={openOutputIds}
           languages={settings.languages}
+          templates={templates}
           initialCategory={displayModalState.category}
           onClose={() => setDisplayModalState({ open: false })}
           onRefreshDisplays={() => void handleRefreshDisplays()}
@@ -1516,6 +1958,32 @@ export const App: React.FC = () => {
           onNotify={showToast}
         />
       )}
+
+      {templateModalOpen && (
+        <TemplateEditorModal
+          templates={templates}
+          languages={settings.languages}
+          onClose={() => setTemplateModalOpen(false)}
+          onSaveTemplate={handleSaveTemplate}
+          onDeleteTemplate={handleDeleteTemplate}
+        />
+      )}
+
+      {inspectingMediaId && (() => {
+        const target = mediaLibrary.items.find((i) => i.id === inspectingMediaId);
+        if (!target) return null;
+        return (
+          <MediaInspectorModal
+            item={target}
+            playlists={mediaLibrary.playlists}
+            onClose={() => setInspectingMediaId(null)}
+            onSaveItem={handleUpdateMediaItem}
+            onDeleteItem={handleDeleteMediaItem}
+            onTogglePlaylistMembership={handleToggleMediaPlaylistMembership}
+            onSendLive={(item) => handleSelectMedia(item)}
+          />
+        );
+      })()}
 
       {toast && (
         <div className={`toast-bar ${toast.kind}`} role="status" aria-live="polite">

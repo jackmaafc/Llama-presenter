@@ -4,9 +4,13 @@ import {
   ChevronRight,
   Eraser,
   ExternalLink,
+  ImageOff,
   X,
 } from 'lucide-react';
+import { resolveTemplateForSlide, type SlideTemplate } from '@shared/templates';
+import { DEFAULT_MEDIA_TRANSITION } from '@shared/transitions';
 import type { LanguagePack, LiveState, OutputConfig } from '@shared/types';
+import { BackgroundMediaLayer } from './BackgroundMediaLayer';
 import { SlideTextView } from './SlideTextView';
 
 interface RightOutputRailProps {
@@ -14,6 +18,7 @@ interface RightOutputRailProps {
   openOutputIds: string[];
   previewOutputId: string;
   languages: LanguagePack[];
+  templates: SlideTemplate[];
   liveState: LiveState;
   canPrevSlide: boolean;
   canNextSlide: boolean;
@@ -21,9 +26,11 @@ interface RightOutputRailProps {
   onToggleBlankOutput: (outputId: string) => void;
   onOpenPreviewWindow: (outputId: string) => void;
   onClearLyrics: () => void;
+  onClearMedia: () => void;
   onClearEverything: () => void;
   onPrevSlide: () => void;
   onNextSlide: () => void;
+  onMediaEnded?: (itemId: string, revision: number) => void;
 }
 
 export const RightOutputRail: React.FC<RightOutputRailProps> = ({
@@ -31,6 +38,7 @@ export const RightOutputRail: React.FC<RightOutputRailProps> = ({
   openOutputIds,
   previewOutputId,
   languages,
+  templates,
   liveState,
   canPrevSlide,
   canNextSlide,
@@ -38,14 +46,28 @@ export const RightOutputRail: React.FC<RightOutputRailProps> = ({
   onToggleBlankOutput,
   onOpenPreviewWindow,
   onClearLyrics,
+  onClearMedia,
   onClearEverything,
   onPrevSlide,
   onNextSlide,
+  onMediaEnded,
 }) => {
   const previewOutput =
     outputs.find((o) => o.id === previewOutputId) || outputs[0] || null;
   const hasLiveContent = !liveState.cleared && liveState.slide !== null;
+  const hasLiveMedia = Boolean(liveState.backgroundMedia);
   const isPreviewOpen = previewOutput ? openOutputIds.includes(previewOutput.id) : false;
+  const resolvedTemplate = resolveTemplateForSlide({
+    templates,
+    songTemplateId: liveState.songTemplateId,
+    outputTemplateId: previewOutput?.templateId,
+  });
+  const justifyContent =
+    resolvedTemplate.verticalAlign === 'top'
+      ? 'flex-start'
+      : resolvedTemplate.verticalAlign === 'bottom'
+        ? 'flex-end'
+        : 'center';
 
   return (
     <aside className="right-rail">
@@ -89,35 +111,65 @@ export const RightOutputRail: React.FC<RightOutputRailProps> = ({
             className="mini-preview-frame"
             style={{
               backgroundColor: previewOutput?.backgroundColor || '#0D0D10',
+              position: 'relative',
+              overflow: 'hidden',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent,
+              padding: `${(resolvedTemplate.paddingY * 9) / 16}% ${resolvedTemplate.paddingX}%`,
             }}
           >
+            {previewOutput && previewOutput.enabled && !previewOutput.blanked && hasLiveMedia && (
+              <BackgroundMediaLayer
+                media={liveState.backgroundMedia}
+                transition={liveState.mediaTransition || DEFAULT_MEDIA_TRANSITION}
+                forceMute={true}
+                onMediaEnded={(ended) => onMediaEnded?.(ended.itemId, ended.revision)}
+              />
+            )}
+
             {previewOutput && (
-              <span className="mini-preview-badge">
+              <span className="mini-preview-badge" style={{ zIndex: 3 }}>
                 {previewOutput.name}
                 {previewOutput.blanked ? ' · Blanked' : ''}
               </span>
             )}
 
-            {!previewOutput || !previewOutput.enabled ? (
-              <span className="mini-preview-blank">Output Disabled</span>
-            ) : previewOutput.blanked ? (
-              <span className="mini-preview-blank">Screen Blanked</span>
-            ) : !hasLiveContent || !liveState.slide ? (
-              <span className="mini-preview-blank">No Live Slide</span>
-            ) : liveState.slide.type === 'blank' ? (
-              <span className="mini-preview-blank">Blank Slide</span>
-            ) : (
-              <SlideTextView
-                lyricsByLang={liveState.slide.lyricsByLang}
-                languagesToShow={previewOutput.languages}
-                allLanguages={languages}
-                showChords={previewOutput.showChords}
-                align={previewOutput.textAlign}
-                mode="preview"
-                baseFontSizePx={Math.round(13 * previewOutput.fontScale)}
-                reference={liveState.slide.reference}
-              />
-            )}
+            <div
+              className="mini-preview-fg"
+              style={{
+                position: 'relative',
+                zIndex: 2,
+                width: '100%',
+                height: '100%',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent,
+              }}
+            >
+              {!previewOutput || !previewOutput.enabled ? (
+                <span className="mini-preview-blank">Output Disabled</span>
+              ) : previewOutput.blanked ? (
+                <span className="mini-preview-blank">Screen Blanked</span>
+              ) : !hasLiveContent || !liveState.slide ? (
+                hasLiveMedia ? null : <span className="mini-preview-blank">No Live Slide</span>
+              ) : liveState.slide.type === 'blank' ? (
+                hasLiveMedia ? null : <span className="mini-preview-blank">Blank Slide</span>
+              ) : (
+                <SlideTextView
+                  lyricsByLang={liveState.slide.lyricsByLang}
+                  languagesToShow={previewOutput.languages}
+                  allLanguages={languages}
+                  showChords={previewOutput.showChords}
+                  align={resolvedTemplate.textAlign}
+                  mode="preview"
+                  baseFontSizePx={Math.round(13 * previewOutput.fontScale)}
+                  reference={liveState.slide.reference}
+                  template={resolvedTemplate}
+                />
+              )}
+            </div>
           </div>
 
           <div className="preview-tabs">
@@ -134,7 +186,7 @@ export const RightOutputRail: React.FC<RightOutputRailProps> = ({
           </div>
         </div>
 
-        {/* Dedicated vertical Clear strip (only real working Phase 1 controls) */}
+        {/* Dedicated vertical Clear strip */}
         <div className="clear-strip">
           <button
             type="button"
@@ -145,6 +197,17 @@ export const RightOutputRail: React.FC<RightOutputRailProps> = ({
           >
             <Eraser size={14} />
             <span>Lyric</span>
+          </button>
+
+          <button
+            type="button"
+            className="clear-strip-btn"
+            disabled={!hasLiveMedia}
+            onClick={onClearMedia}
+            title="Clear background media independently of lyrics"
+          >
+            <ImageOff size={14} />
+            <span>Media</span>
           </button>
 
           <button
@@ -161,9 +224,9 @@ export const RightOutputRail: React.FC<RightOutputRailProps> = ({
           <button
             type="button"
             className="clear-strip-btn clear-all"
-            disabled={!hasLiveContent && outputs.every((o) => o.blanked)}
+            disabled={!hasLiveContent && !hasLiveMedia && outputs.every((o) => o.blanked)}
             onClick={onClearEverything}
-            title="Clear Everything — clear lyrics and blank all active outputs"
+            title="Clear Everything — clear lyrics, clear background media, and blank all active outputs"
           >
             <X size={16} />
             <span>Clear</span>

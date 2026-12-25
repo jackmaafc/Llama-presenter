@@ -24,6 +24,14 @@ import { createDefaultSettings } from '../../src/shared/defaults';
 import { buildSearchIndex, searchIndex } from '../../src/shared/searchIndex';
 import { SEED_BIBLES } from '../../src/shared/seedBibles';
 import { SEED_SONGS } from '../../src/shared/seedSongs';
+import {
+  isBuiltInTemplateId,
+  mergeBuiltInAndCustomTemplates,
+  validateSlideTemplate,
+  validateTemplatesFile,
+  type SlideTemplate,
+} from '../../src/shared/templates';
+import { validateMediaLibraryData } from '../../src/shared/media';
 import type {
   AppSettings,
   BackupEntry,
@@ -47,6 +55,7 @@ import {
   validatePlaylistInput,
   validateSettingsPatch,
 } from './ipcValidation';
+import { MediaService } from './mediaService';
 import { assertSafeFilename, resolveInsideRoot } from './security';
 
 const BACKUP_THROTTLE_MS = 5 * 60 * 1000; // 5 minutes between automatic edit backups
@@ -71,12 +80,30 @@ export class LibraryService {
   private settings!: AppSettings;
   private searchIndexData: SearchIndexData | null = null;
   private bibleCache = new Map<string, { mtimeMs: number; size: number; data: BibleTranslation }>();
+  private mediaService: MediaService;
   private lastAutoBackupAt = 0;
   private onLibraryPathChanged?: (newPath: string) => void;
 
   constructor(options: LibraryServiceOptions) {
     this.libraryPath = path.resolve(options.libraryPath);
     this.onLibraryPathChanged = options.onLibraryPathChanged;
+    this.mediaService = new MediaService(this.libraryPath);
+  }
+
+  getMediaService(): MediaService {
+    return this.mediaService;
+  }
+
+  getMediaDir(): string {
+    return resolveInsideRoot(this.libraryPath, 'media');
+  }
+
+  getMediaLibraryPath(): string {
+    return resolveInsideRoot(this.libraryPath, 'media-library.json');
+  }
+
+  getTemplatesPath(): string {
+    return resolveInsideRoot(this.libraryPath, 'templates.json');
   }
 
   getLibraryPath(): string {
@@ -118,6 +145,7 @@ export class LibraryService {
     fs.mkdirSync(this.getBiblesDir(), { recursive: true });
     fs.mkdirSync(this.getBackupsDir(), { recursive: true });
     fs.mkdirSync(this.getCacheDir(), { recursive: true });
+    fs.mkdirSync(this.getMediaDir(), { recursive: true });
 
     this.settings = this.loadOrCreateSettings();
     this.seedStarterSongsIfEmpty();
@@ -139,6 +167,7 @@ export class LibraryService {
       return this.getSnapshot();
     }
     this.libraryPath = resolved;
+    this.mediaService = new MediaService(resolved);
     this.searchIndexData = null;
     this.bibleCache.clear();
     this.lastAutoBackupAt = 0;
@@ -550,6 +579,58 @@ export class LibraryService {
     return { ref: passage.ref, passage };
   }
 
+  // ---- Slide Templates (Phase 4) ----
+
+  listCustomTemplates(): SlideTemplate[] {
+    const filePath = this.getTemplatesPath();
+    if (!fs.existsSync(filePath)) return [];
+    try {
+      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as unknown;
+      return validateTemplatesFile(parsed);
+    } catch {
+      return [];
+    }
+  }
+
+  listTemplates(): SlideTemplate[] {
+    return mergeBuiltInAndCustomTemplates(this.listCustomTemplates());
+  }
+
+  async saveTemplate(templateInput: SlideTemplate): Promise<SlideTemplate> {
+    const validated = validateSlideTemplate(templateInput, { allowBuiltInFlag: false });
+    if (isBuiltInTemplateId(validated.id)) {
+      throw new Error('Built-in templates cannot be overwritten. Duplicate the template to customize it.');
+    }
+    const existing = this.listCustomTemplates();
+    const idx = existing.findIndex((t) => t.id === validated.id);
+    const saved: SlideTemplate = { ...validated, builtIn: false };
+    if (idx >= 0) {
+      existing[idx] = saved;
+    } else {
+      existing.push(saved);
+    }
+    writeFileAtomicSync(
+      this.getTemplatesPath(),
+      JSON.stringify({ schemaVersion: 1, templates: existing }, null, 2),
+    );
+    await this.maybeAutoBackup();
+    return saved;
+  }
+
+  async deleteTemplate(templateId: string): Promise<void> {
+    const cleanId = validateIdString(templateId, 'template ID');
+    if (isBuiltInTemplateId(cleanId)) {
+      throw new Error('Built-in templates cannot be deleted.');
+    }
+    const existing = this.listCustomTemplates();
+    const next = existing.filter((t) => t.id !== cleanId);
+    writeFileAtomicSync(
+      this.getTemplatesPath(),
+      JSON.stringify({ schemaVersion: 1, templates: next }, null, 2),
+    );
+    await this.maybeAutoBackup();
+  }
+
   // ---- Backups & ZIP Export/Import ----
 
   private collectArchiveFiles(options?: { stripPinHash?: boolean }): Array<{ path: string; content: string }> {
@@ -595,6 +676,22 @@ export class LibraryService {
           });
         }
       }
+    }
+
+    const templatesPath = this.getTemplatesPath();
+    if (fs.existsSync(templatesPath)) {
+      files.push({
+        path: 'templates.json',
+        content: fs.readFileSync(templatesPath, 'utf8'),
+      });
+    }
+
+    const mediaCatalogPath = this.getMediaLibraryPath();
+    if (fs.existsSync(mediaCatalogPath)) {
+      files.push({
+        path: 'media-library.json',
+        content: fs.readFileSync(mediaCatalogPath, 'utf8'),
+      });
     }
 
     const settingsPath = this.getSettingsPath();
@@ -724,6 +821,8 @@ export class LibraryService {
     let songsImported = 0;
     let playlistsImported = 0;
     let biblesImported = 0;
+    let templatesImported = 0;
+    let mediaCatalogRestored = false;
     let settingsRestored = false;
     const warnings = [...validated.warnings];
 
@@ -756,6 +855,30 @@ export class LibraryService {
         } catch {
           warnings.push(`Skipped invalid Bible JSON: ${file.path}`);
         }
+      } else if (file.path === 'templates.json') {
+        try {
+          const parsedTemplates = JSON.parse(file.content) as unknown;
+          const validatedTemplates = validateTemplatesFile(parsedTemplates);
+          writeFileAtomicSync(
+            this.getTemplatesPath(),
+            JSON.stringify({ schemaVersion: 1, templates: validatedTemplates }, null, 2),
+          );
+          templatesImported = validatedTemplates.length;
+        } catch {
+          warnings.push('Skipped invalid templates.json inside archive.');
+        }
+      } else if (file.path === 'media-library.json') {
+        try {
+          const parsedMedia = JSON.parse(file.content) as unknown;
+          const validatedMedia = validateMediaLibraryData(parsedMedia);
+          writeFileAtomicSync(
+            this.getMediaLibraryPath(),
+            JSON.stringify(validatedMedia, null, 2),
+          );
+          mediaCatalogRestored = true;
+        } catch {
+          warnings.push('Skipped invalid media-library.json inside archive.');
+        }
       } else if (file.path === 'settings.json') {
         try {
           const parsed = JSON.parse(file.content) as unknown;
@@ -787,6 +910,8 @@ export class LibraryService {
       songsImported,
       playlistsImported,
       biblesImported,
+      templatesImported,
+      mediaCatalogRestored,
       settingsRestored,
       safetyBackupFile: safety.filename,
       warnings,
@@ -825,6 +950,8 @@ export class LibraryService {
       indexBuiltAt: this.searchIndexData?.builtAt ?? null,
       indexSongCount: this.searchIndexData?.songCount ?? 0,
       bibles: this.listBibles(),
+      templates: this.listTemplates(),
+      mediaLibrary: this.mediaService.getLibrary(),
     };
   }
 }

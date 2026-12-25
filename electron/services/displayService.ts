@@ -2,6 +2,7 @@ import { BrowserWindow, screen } from 'electron';
 import path from 'path';
 import { pathToFileURL } from 'url';
 import type { AppSettings, DisplayInfo, LiveState, OutputConfig } from '../../src/shared/types';
+import type { SlideTemplate } from '../../src/shared/templates';
 
 export interface DisplayServiceOptions {
   preloadPath: string;
@@ -29,6 +30,7 @@ export class DisplayService {
     updatedAt: Date.now(),
   };
   private lastSettings: AppSettings | null = null;
+  private lastTemplates: SlideTemplate[] | null = null;
 
   constructor(options: DisplayServiceOptions) {
     this.preloadPath = options.preloadPath;
@@ -233,6 +235,15 @@ export class DisplayService {
     }
   }
 
+  broadcastTemplates(templates: SlideTemplate[]): void {
+    this.lastTemplates = templates;
+    for (const entry of this.outputWindows.values()) {
+      if (!entry.win.isDestroyed()) {
+        entry.win.webContents.send('templates:updated', templates);
+      }
+    }
+  }
+
   getLastLiveState(): LiveState {
     return this.lastLiveState;
   }
@@ -241,6 +252,9 @@ export class DisplayService {
     if (win.isDestroyed()) return;
     if (this.lastSettings) {
       win.webContents.send('settings:updated', this.lastSettings);
+    }
+    if (this.lastTemplates) {
+      win.webContents.send('templates:updated', this.lastTemplates);
     }
     win.webContents.send('live:state-updated', this.lastLiveState);
   }

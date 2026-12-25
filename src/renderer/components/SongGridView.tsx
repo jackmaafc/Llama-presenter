@@ -1,20 +1,33 @@
 import React, { useState } from 'react';
-import { Eye, EyeOff, Music, Pencil, StickyNote, Trash2 } from 'lucide-react';
+import { Eye, EyeOff, LayoutTemplate, Music, Pencil, Sparkles, StickyNote, Trash2 } from 'lucide-react';
 import { getGroupColor } from '@shared/defaults';
+import type { SlideTemplate } from '@shared/templates';
+import {
+  formatTransitionSummary,
+  type TransitionFavorite,
+  type TransitionSettings,
+} from '@shared/transitions';
 import type { LanguagePack, LiveState, Song, SongGroup, SongSlide } from '@shared/types';
 import { SlideTextView } from './SlideTextView';
+import { TransitionPicker } from './TransitionPicker';
 
 interface SongGridViewProps {
   song: Song | null;
   slides: SongSlide[];
   groups: SongGroup[];
   languages: LanguagePack[];
+  templates: SlideTemplate[];
   previewLanguages: string[];
   liveState: LiveState;
+  globalLyricTransition: TransitionSettings;
+  transitionFavorites: TransitionFavorite[];
   onSlideClick: (slide: SongSlide) => void;
   onEditSong: (song: Song) => void;
   onDeleteSong: (song: Song) => void;
   onNewSong: () => void;
+  onUpdateSongOverrides: (song: Song, patch: { templateId?: string | null; transition?: TransitionSettings | null }) => void;
+  onSaveTransitionFavorite: (name: string, settings: TransitionSettings) => void;
+  onDeleteTransitionFavorite: (favId: string) => void;
 }
 
 export const SongGridView: React.FC<SongGridViewProps> = ({
@@ -22,15 +35,22 @@ export const SongGridView: React.FC<SongGridViewProps> = ({
   slides,
   groups,
   languages,
+  templates,
   previewLanguages,
   liveState,
+  globalLyricTransition,
+  transitionFavorites,
   onSlideClick,
   onEditSong,
   onDeleteSong,
   onNewSong,
+  onUpdateSongOverrides,
+  onSaveTransitionFavorite,
+  onDeleteTransitionFavorite,
 }) => {
   const [showChordsInGrid, setShowChordsInGrid] = useState(false);
   const [showNotes, setShowNotes] = useState(false);
+  const [transitionOpen, setTransitionOpen] = useState(false);
 
   if (!song) {
     return (
@@ -66,7 +86,57 @@ export const SongGridView: React.FC<SongGridViewProps> = ({
             </div>
           </div>
 
-          <div className="song-header-actions">
+          <div className="song-header-actions" style={{ position: 'relative' }}>
+            <div className="row-wrap" style={{ gap: 4 }} title="Optional template override for this song">
+              <LayoutTemplate size={13} color="var(--text-muted)" />
+              <select
+                className="select"
+                style={{ height: 30, fontSize: 11.5, padding: '0 8px', maxWidth: 155 }}
+                value={song.templateId || ''}
+                onChange={(e) =>
+                  onUpdateSongOverrides(song, { templateId: e.target.value || null })
+                }
+                aria-label="Song template override"
+              >
+                <option value="">Template: Output Default</option>
+                {templates.map((tpl) => (
+                  <option key={tpl.id} value={tpl.id}>
+                    {tpl.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <button
+              type="button"
+              className={`btn-secondary ${song.transition ? 'active-override' : ''}`}
+              onClick={() => setTransitionOpen((o) => !o)}
+              title="Set a custom slide transition just for this song"
+            >
+              <Sparkles size={13} color={song.transition ? '#fcdf50' : undefined} />
+              <span>
+                {song.transition
+                  ? formatTransitionSummary(song.transition)
+                  : 'Transition'}
+              </span>
+            </button>
+
+            {transitionOpen && (
+              <div className="tp-popover" style={{ top: 'calc(100% + 6px)', right: 0 }}>
+                <TransitionPicker
+                  title={`Transition · ${song.title}`}
+                  value={song.transition || globalLyricTransition}
+                  favorites={transitionFavorites}
+                  isOverride={Boolean(song.transition)}
+                  onChange={(next) => onUpdateSongOverrides(song, { transition: next })}
+                  onClearOverride={() => onUpdateSongOverrides(song, { transition: null })}
+                  onSaveFavorite={onSaveTransitionFavorite}
+                  onDeleteFavorite={onDeleteTransitionFavorite}
+                  onClose={() => setTransitionOpen(false)}
+                />
+              </div>
+            )}
+
             <button
               type="button"
               className="btn-secondary"

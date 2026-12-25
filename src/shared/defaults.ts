@@ -1,6 +1,11 @@
+import {
+  DEFAULT_LYRIC_TRANSITION,
+  DEFAULT_MEDIA_TRANSITION,
+  DEFAULT_TRANSITION_FAVORITES,
+} from './transitions';
 import type { AppSettings, LanguagePack, OutputConfig, SongGroup } from './types';
 
-export const APP_VERSION = '0.3.0';
+export const APP_VERSION = '0.4.0';
 export const SCHEMA_VERSION = 1;
 export const MAX_BACKUPS_DEFAULT = 10;
 export const DEFAULT_IPAD_PORT = 41700;
@@ -131,6 +136,11 @@ export function createDefaultSettings(libraryPath: string): AppSettings {
     leftRailCollapsed: false,
     ipadServerPort: DEFAULT_IPAD_PORT,
     ipadPinHash: null,
+    defaultLyricTransition: { ...DEFAULT_LYRIC_TRANSITION },
+    defaultMediaTransition: { ...DEFAULT_MEDIA_TRANSITION },
+    transitionFavorites: DEFAULT_TRANSITION_FAVORITES.map((f) => ({ ...f })),
+    mediaTrayCollapsed: false,
+    mediaCardSize: 160,
   };
 }
 

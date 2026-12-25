@@ -42,6 +42,10 @@ export interface Song {
   notes: string;
   /** Primary song language code */
   primaryLang: string;
+  /** Optional per-song slide template override ID */
+  templateId?: string;
+  /** Optional per-song lyric transition override */
+  transition?: import('./transitions').TransitionSettings | null;
   /** Unique section definitions keyed logically by section.id */
   sections: SongSection[];
   /** Raw UTF-8 ChordPro file timestamp */
@@ -110,6 +114,8 @@ export interface OutputConfig {
   backgroundColor: string;
   /** Text alignment */
   textAlign: 'center' | 'left';
+  /** Optional default slide template ID assigned to this output */
+  templateId?: string | null;
 }
 
 export interface PlaylistItem {
@@ -147,6 +153,16 @@ export interface AppSettings {
   ipadServerPort: number;
   /** scrypt random-salt hash (`salt:hash`) of the iPad PIN — never plaintext, never sent to renderer */
   ipadPinHash?: string | null;
+  /** Phase 4: global default lyric/scripture transition */
+  defaultLyricTransition?: import('./transitions').TransitionSettings;
+  /** Phase 4: global default background media transition */
+  defaultMediaTransition?: import('./transitions').TransitionSettings;
+  /** Phase 4: saved favorite transition presets */
+  transitionFavorites?: import('./transitions').TransitionFavorite[];
+  /** Phase 4: docked MEDIA tray collapsed state */
+  mediaTrayCollapsed?: boolean;
+  /** Phase 4: docked MEDIA tray card width (120..240 px) */
+  mediaCardSize?: number;
 }
 
 export interface IpadInterfaceInfo {
@@ -219,6 +235,14 @@ export interface LiveState {
   slide: SongSlide | null;
   /** When true, all lyric content is cleared globally */
   cleared: boolean;
+  /** Phase 4: independent live background media layer (null when cleared) */
+  backgroundMedia?: import('./media').MediaBackgroundState | null;
+  /** Phase 4: effective foreground lyric/scripture transition */
+  lyricTransition?: import('./transitions').TransitionSettings;
+  /** Phase 4: effective background media transition */
+  mediaTransition?: import('./transitions').TransitionSettings;
+  /** Phase 4: optional per-song template override for the active lyric slide */
+  songTemplateId?: string | null;
   updatedAt: number;
 }
 
@@ -269,12 +293,16 @@ export interface LibrarySnapshot {
   indexBuiltAt: string | null;
   indexSongCount: number;
   bibles?: import('./bible').BibleTranslationSummary[];
+  templates?: import('./templates').SlideTemplate[];
+  mediaLibrary?: import('./media').MediaLibraryData;
 }
 
 export interface ZipImportReport {
   songsImported: number;
   playlistsImported: number;
   biblesImported?: number;
+  templatesImported?: number;
+  mediaCatalogRestored?: boolean;
   settingsRestored: boolean;
   safetyBackupFile: string | null;
   warnings: string[];

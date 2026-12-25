@@ -10,6 +10,12 @@ import type {
   BibleTranslationSummary,
 } from '../src/shared/bible';
 import type {
+  MediaItem,
+  MediaLibraryData,
+  MediaPlaylist,
+} from '../src/shared/media';
+import type { SlideTemplate } from '../src/shared/templates';
+import type {
   AppSettings,
   BackupEntry,
   DisplayInfo,
@@ -61,6 +67,25 @@ export interface ChurchDeskApi {
   importConfirmedBible(input: BibleImportRequest): Promise<OperationResult<BibleTranslationSummary>>;
   deleteBible(bibleId: string): Promise<OperationResult<void>>;
 
+  // Slide Templates (Phase 4)
+  listTemplates(): Promise<OperationResult<SlideTemplate[]>>;
+  saveTemplate(template: SlideTemplate): Promise<OperationResult<SlideTemplate>>;
+  deleteTemplate(templateId: string): Promise<OperationResult<SlideTemplate[]>>;
+
+  // Media Library (Phase 4)
+  getMediaLibrary(): Promise<OperationResult<MediaLibraryData>>;
+  importMediaDialog(): Promise<OperationResult<{ imported: MediaItem[]; rejected: string[] } | null>>;
+  updateMediaItem(itemId: string, patch: Partial<MediaItem>): Promise<OperationResult<MediaItem>>;
+  deleteMediaItem(itemId: string): Promise<OperationResult<MediaLibraryData>>;
+  createMediaPlaylist(name: string): Promise<OperationResult<MediaPlaylist>>;
+  renameMediaPlaylist(playlistId: string, name: string): Promise<OperationResult<MediaPlaylist>>;
+  deleteMediaPlaylist(playlistId: string): Promise<OperationResult<MediaLibraryData>>;
+  addMediaToPlaylist(playlistId: string, itemId: string): Promise<OperationResult<MediaPlaylist>>;
+  removeMediaFromPlaylist(playlistId: string, itemId: string): Promise<OperationResult<MediaPlaylist>>;
+  cleanUpUnlinkedMedia(extraReferencedFilenames?: string[]): Promise<OperationResult<{ removedCount: number; removedFiles: string[]; freedBytes: number }>>;
+  openMediaFolder(): Promise<OperationResult<void>>;
+  notifyMediaEnded(itemId: string, revision: number): Promise<OperationResult<void>>;
+
   // Displays & Live Output
   getDisplays(): Promise<OperationResult<DisplayInfo[]>>;
   getOpenOutputs(): Promise<OperationResult<string[]>>;
@@ -92,9 +117,11 @@ export interface ChurchDeskApi {
   // Events (unsubscribe returned)
   onLiveStateUpdated(callback: (state: LiveState) => void): () => void;
   onSettingsUpdated(callback: (settings: AppSettings) => void): () => void;
+  onTemplatesUpdated(callback: (templates: SlideTemplate[]) => void): () => void;
   onOpenOutputsChanged(callback: (openIds: string[]) => void): () => void;
   onDisplaysChanged(callback: (displays: DisplayInfo[]) => void): () => void;
   onIpadStatusChanged(callback: (status: IpadServerStatus) => void): () => void;
+  onMediaEnded(callback: (payload: { itemId: string; revision: number }) => void): () => void;
 }
 
 const api: ChurchDeskApi = {
@@ -125,6 +152,23 @@ const api: ChurchDeskApi = {
   importConfirmedBible: (input) => ipcRenderer.invoke('bible:importConfirmed', input),
   deleteBible: (bibleId) => ipcRenderer.invoke('bible:delete', bibleId),
 
+  listTemplates: () => ipcRenderer.invoke('template:list'),
+  saveTemplate: (template) => ipcRenderer.invoke('template:save', template),
+  deleteTemplate: (templateId) => ipcRenderer.invoke('template:delete', templateId),
+
+  getMediaLibrary: () => ipcRenderer.invoke('media:getLibrary'),
+  importMediaDialog: () => ipcRenderer.invoke('media:importDialog'),
+  updateMediaItem: (itemId, patch) => ipcRenderer.invoke('media:updateItem', { itemId, patch }),
+  deleteMediaItem: (itemId) => ipcRenderer.invoke('media:deleteItem', itemId),
+  createMediaPlaylist: (name) => ipcRenderer.invoke('media:createPlaylist', name),
+  renameMediaPlaylist: (playlistId, name) => ipcRenderer.invoke('media:renamePlaylist', { playlistId, name }),
+  deleteMediaPlaylist: (playlistId) => ipcRenderer.invoke('media:deletePlaylist', playlistId),
+  addMediaToPlaylist: (playlistId, itemId) => ipcRenderer.invoke('media:addToPlaylist', { playlistId, itemId }),
+  removeMediaFromPlaylist: (playlistId, itemId) => ipcRenderer.invoke('media:removeFromPlaylist', { playlistId, itemId }),
+  cleanUpUnlinkedMedia: (extraReferencedFilenames) => ipcRenderer.invoke('media:cleanupUnlinked', extraReferencedFilenames),
+  openMediaFolder: () => ipcRenderer.invoke('media:openFolder'),
+  notifyMediaEnded: (itemId, revision) => ipcRenderer.invoke('media:ended', { itemId, revision }),
+
   getDisplays: () => ipcRenderer.invoke('display:list'),
   getOpenOutputs: () => ipcRenderer.invoke('display:open-ids'),
   openOutputWindow: (outputId, forcePreview = false) =>
@@ -154,6 +198,11 @@ const api: ChurchDeskApi = {
     ipcRenderer.on('settings:updated', listener);
     return () => ipcRenderer.removeListener('settings:updated', listener);
   },
+  onTemplatesUpdated: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, templates: SlideTemplate[]) => callback(templates);
+    ipcRenderer.on('templates:updated', listener);
+    return () => ipcRenderer.removeListener('templates:updated', listener);
+  },
   onOpenOutputsChanged: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, openIds: string[]) => callback(openIds);
     ipcRenderer.on('display:open-changed', listener);
@@ -168,6 +217,12 @@ const api: ChurchDeskApi = {
     const listener = (_event: Electron.IpcRendererEvent, status: IpadServerStatus) => callback(status);
     ipcRenderer.on('ipad:status-changed', listener);
     return () => ipcRenderer.removeListener('ipad:status-changed', listener);
+  },
+  onMediaEnded: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: { itemId: string; revision: number }) =>
+      callback(payload);
+    ipcRenderer.on('media:ended', listener);
+    return () => ipcRenderer.removeListener('media:ended', listener);
   },
 };
 

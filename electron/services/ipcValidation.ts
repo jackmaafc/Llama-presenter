@@ -1,6 +1,18 @@
 import { normalizeBibleBookCode, type BibleImportRequest, type BibleLicenceType, type BibleSearchOptions } from '../../src/shared/bible';
 import { normalizeSectionType, sanitizeLangCode, sanitizeSectionId, slugifySongId } from '../../src/shared/chordpro';
 import { DEFAULT_IPAD_PORT } from '../../src/shared/defaults';
+import {
+  isSafeCdmediaUrl,
+  isSafeGradientCss,
+  validateMediaPlayback,
+  validateMediaScaling,
+  type MediaBackgroundState,
+} from '../../src/shared/media';
+import { validateSlideTemplate, type SlideTemplate } from '../../src/shared/templates';
+import {
+  validateTransitionFavorites,
+  validateTransitionSettings,
+} from '../../src/shared/transitions';
 import type {
   AppSettings,
   IpadOfflineScope,
@@ -140,6 +152,14 @@ export function validateSongInput(value: unknown): Song {
     ? value.sectionOrder.map((item) => sanitizeSectionId(asString(item, 40), '')).filter((idStr) => validIds.has(idStr))
     : [];
 
+  const rawTemplateId = asString(value.templateId, 64).trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+  const transition =
+    value.transition === null
+      ? null
+      : value.transition !== undefined
+        ? validateTransitionSettings(value.transition)
+        : undefined;
+
   return {
     id,
     filename: `${id}.cho`,
@@ -152,6 +172,8 @@ export function validateSongInput(value: unknown): Song {
     sectionOrder: rawOrder.length > 0 ? rawOrder : sections.map((s) => s.id),
     notes: asString(value.notes, 5000),
     primaryLang,
+    ...(rawTemplateId ? { templateId: rawTemplateId } : {}),
+    ...(transition !== undefined ? { transition } : {}),
     sections,
     updatedAt: new Date().toISOString(),
   };
@@ -246,6 +268,11 @@ function validateOutputConfig(raw: unknown, idx: number): OutputConfig | null {
     ? Array.from(new Set(raw.languages.map((l) => sanitizeLangCode(asString(l, 16))).filter(Boolean)))
     : ['en'];
 
+  const rawTemplateId =
+    typeof raw.templateId === 'string' && raw.templateId.trim()
+      ? raw.templateId.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 60)
+      : null;
+
   return {
     id,
     name,
@@ -258,6 +285,7 @@ function validateOutputConfig(raw: unknown, idx: number): OutputConfig | null {
     fontScale: asNumber(raw.fontScale, 0.5, 2.0, 1.0),
     backgroundColor: asSafeColor(raw.backgroundColor, '#0D0D10'),
     textAlign: raw.textAlign === 'left' ? 'left' : 'center',
+    templateId: rawTemplateId,
   };
 }
 
@@ -313,6 +341,27 @@ export function validateSettingsPatch(
   if (typeof patch.ipadServerPort === 'number' && Number.isFinite(patch.ipadServerPort)) {
     next.ipadServerPort = Math.round(asNumber(patch.ipadServerPort, 1024, 65535, DEFAULT_IPAD_PORT));
   }
+  if (patch.defaultLyricTransition !== undefined) {
+    next.defaultLyricTransition = validateTransitionSettings(
+      patch.defaultLyricTransition,
+      current.defaultLyricTransition,
+    );
+  }
+  if (patch.defaultMediaTransition !== undefined) {
+    next.defaultMediaTransition = validateTransitionSettings(
+      patch.defaultMediaTransition,
+      current.defaultMediaTransition,
+    );
+  }
+  if (patch.transitionFavorites !== undefined) {
+    next.transitionFavorites = validateTransitionFavorites(patch.transitionFavorites);
+  }
+  if (typeof patch.mediaTrayCollapsed === 'boolean') {
+    next.mediaTrayCollapsed = patch.mediaTrayCollapsed;
+  }
+  if (typeof patch.mediaCardSize === 'number' && Number.isFinite(patch.mediaCardSize)) {
+    next.mediaCardSize = Math.round(asNumber(patch.mediaCardSize, 120, 240, 160));
+  }
   // Only accept a valid scrypt `salt:hash` when loading settings.json; renderer patches strip this explicitly.
   if (options?.allowPinHash && (patch.ipadPinHash === null || isValidStoredPinHash(patch.ipadPinHash))) {
     next.ipadPinHash = patch.ipadPinHash;
@@ -354,6 +403,47 @@ export function validateExportScope(value: unknown): IpadOfflineScope {
   return 'full-library';
 }
 
+function validateBackgroundMediaState(raw: unknown): MediaBackgroundState | null {
+  if (raw === null || raw === undefined) return null;
+  if (!isRecord(raw)) return null;
+  const kind = raw.kind === 'gradient' || raw.kind === 'image' || raw.kind === 'video' ? raw.kind : null;
+  if (!kind) return null;
+  const itemId = asString(raw.itemId, 80).trim().replace(/[^a-zA-Z0-9_-]/g, '');
+  if (!itemId) return null;
+
+  let gradientCss: string | undefined;
+  let url: string | undefined;
+  if (kind === 'gradient') {
+    if (!isSafeGradientCss(raw.gradientCss)) return null;
+    gradientCss = raw.gradientCss.trim();
+  } else {
+    if (!isSafeCdmediaUrl(raw.url)) return null;
+    url = raw.url;
+  }
+
+  const trimStartSec = Number(asNumber(raw.trimStartSec, 0, 86400, 0).toFixed(2));
+  let trimEndSec: number | null = null;
+  if (typeof raw.trimEndSec === 'number' && Number.isFinite(raw.trimEndSec) && raw.trimEndSec > trimStartSec) {
+    trimEndSec = Number(asNumber(raw.trimEndSec, 0, 86400, 0).toFixed(2));
+  }
+
+  return {
+    itemId,
+    name: asString(raw.name, 120, 'Background').trim() || 'Background',
+    kind,
+    ...(gradientCss ? { gradientCss } : {}),
+    ...(url ? { url } : {}),
+    scaling: validateMediaScaling(raw.scaling, 'cover'),
+    playback: validateMediaPlayback(raw.playback, 'loop'),
+    volume: Number(asNumber(raw.volume, 0, 1, 0).toFixed(2)),
+    muted: asBoolean(raw.muted, true),
+    playbackRate: Number(asNumber(raw.playbackRate, 0.5, 2.0, 1).toFixed(2)),
+    trimStartSec,
+    trimEndSec,
+    revision: Math.max(0, Math.round(asNumber(raw.revision, 0, 1_000_000_000, 0))),
+  };
+}
+
 export function validateLiveStateInput(value: unknown): LiveState {
   if (!isRecord(value)) {
     throw new Error('Live state must be an object.');
@@ -386,6 +476,16 @@ export function validateLiveStateInput(value: unknown): LiveState {
     }
   }
 
+  const backgroundMedia = validateBackgroundMediaState(value.backgroundMedia);
+  const lyricTransition =
+    value.lyricTransition !== undefined ? validateTransitionSettings(value.lyricTransition) : undefined;
+  const mediaTransition =
+    value.mediaTransition !== undefined ? validateTransitionSettings(value.mediaTransition) : undefined;
+  const songTemplateId =
+    typeof value.songTemplateId === 'string' && value.songTemplateId.trim()
+      ? value.songTemplateId.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 60)
+      : null;
+
   return {
     songId,
     songTitle: asString(value.songTitle, 200, ''),
@@ -395,8 +495,24 @@ export function validateLiveStateInput(value: unknown): LiveState {
     totalSlides: asNumber(value.totalSlides, 0, 500, 0),
     slide: cleared ? null : slide,
     cleared,
+    backgroundMedia,
+    ...(lyricTransition ? { lyricTransition } : {}),
+    ...(mediaTransition ? { mediaTransition } : {}),
+    songTemplateId,
     updatedAt: Date.now(),
   };
+}
+
+export function validateTemplateInput(value: unknown): SlideTemplate {
+  return validateSlideTemplate(value, { allowBuiltInFlag: false });
+}
+
+export function validateMediaPlaylistName(value: unknown): string {
+  const name = asString(value, 80).trim();
+  if (!name) {
+    throw new Error('Please enter a playlist name.');
+  }
+  return name;
 }
 
 export function validateBibleLicenceType(value: unknown): BibleLicenceType {
