@@ -96,18 +96,17 @@ export const TopBar: React.FC<TopBarProps> = ({
     <header className="topbar">
       <div className="topbar-left">
         <div className="brand">
-          <Logo size={26} />
+          <Logo size={24} />
           <span className="brand-name">ChurchDesk</span>
-          <span className="brand-badge">Phase 7</span>
         </div>
 
         <button
           type="button"
           className={`nav-pill ${workspace === 'show' ? 'active' : ''}`}
           onClick={() => onSelectWorkspace('show')}
-          title="Song library, playlists, and slide console"
+          title="Song library, playlists, and slide console (Ctrl+1)"
         >
-          <Music2 size={14} />
+          <Music2 size={13} />
           <span>Show</span>
         </button>
 
@@ -115,9 +114,9 @@ export const TopBar: React.FC<TopBarProps> = ({
           type="button"
           className={`nav-pill ${workspace === 'scripture' ? 'active' : ''}`}
           onClick={() => onSelectWorkspace('scripture')}
-          title="Bible search, passages, multilingual verses, and Bible file import"
+          title="Bible search, passages, multilingual verses, and Bible file import (Ctrl+2)"
         >
-          <BookOpen size={14} />
+          <BookOpen size={13} />
           <span>Scripture</span>
         </button>
 
@@ -125,9 +124,9 @@ export const TopBar: React.FC<TopBarProps> = ({
           type="button"
           className={`nav-pill ${workspace === 'presentations' ? 'active' : ''}`}
           onClick={() => onSelectWorkspace('presentations')}
-          title="Presentation decks, templates, looping slides, and .pptx/.odp/.pdf import"
+          title="Presentation decks, templates, looping slides, and .pptx/.odp/.pdf import (Ctrl+3)"
         >
-          <Presentation size={14} />
+          <Presentation size={13} />
           <span>Decks</span>
         </button>
 
@@ -135,9 +134,9 @@ export const TopBar: React.FC<TopBarProps> = ({
           type="button"
           className={`nav-pill ${workspace === 'messages' ? 'active' : ''}`}
           onClick={() => onSelectWorkspace('messages')}
-          title="Live audience/stream/stage messages with clock & timer tokens"
+          title="Live audience/stream/stage messages with clock & timer tokens (Ctrl+4)"
         >
-          <MessageSquare size={14} />
+          <MessageSquare size={13} />
           <span>Messages</span>
         </button>
 
@@ -145,9 +144,9 @@ export const TopBar: React.FC<TopBarProps> = ({
           type="button"
           className={`nav-pill ${workspace === 'stage' ? 'active' : ''}`}
           onClick={() => onSelectWorkspace('stage')}
-          title="Stage confidence monitor, agenda timers, general timers, and stage messages"
+          title="Stage confidence monitor, agenda timers, general timers, and stage messages (Ctrl+5)"
         >
-          <Timer size={14} />
+          <Timer size={13} />
           <span>Stage</span>
         </button>
 
@@ -155,12 +154,12 @@ export const TopBar: React.FC<TopBarProps> = ({
           type="button"
           className={`nav-pill ${workspace === 'broadcast' ? 'active' : ''}`}
           onClick={() => onSelectWorkspace('broadcast')}
-          title="Broadcast lower thirds, speaker cards, OBS/vMix/Ecamm links, and NDI status"
+          title="Broadcast lower thirds, speaker cards, OBS/vMix/Ecamm links, and NDI status (Ctrl+6)"
         >
           {streamServerRunning && (
             <span className={`dot ${streamConnectedClients > 0 ? 'red' : 'green'}`} />
           )}
-          <Radio size={14} />
+          <Radio size={13} />
           <span>Broadcast</span>
           {streamServerRunning && streamConnectedClients > 0 && (
             <span className="cd-broadcast-count-pill">{streamConnectedClients}</span>
@@ -169,32 +168,42 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         <button
           type="button"
-          className="nav-pill"
+          className="nav-pill topbar-icon-pill"
           onClick={onQuickImport}
-          title="Paste raw lyrics and auto-split into editable sections"
+          title="Quick Import: paste raw lyrics and auto-split into editable sections"
+          aria-label="Quick Import lyrics"
         >
-          <Sparkles size={14} />
-          <span>Import</span>
+          <Sparkles size={13} />
         </button>
 
         <button
           type="button"
-          className="nav-pill"
+          className="nav-pill topbar-icon-pill"
           onClick={onNewSong}
           title="Create a new song manually"
+          aria-label="New song"
         >
-          <FilePlus2 size={14} />
-          <span>New Song</span>
+          <FilePlus2 size={13} />
         </button>
 
         <button
           type="button"
-          className="nav-pill"
+          className="nav-pill topbar-icon-pill"
           onClick={onOpenTemplates}
           title="Customize slide templates, fonts, colors, outlines, and plates"
+          aria-label="Slide templates"
         >
-          <LayoutTemplate size={14} />
-          <span>Templates</span>
+          <LayoutTemplate size={13} />
+        </button>
+
+        <button
+          type="button"
+          className="nav-pill topbar-icon-pill"
+          onClick={onOpenVideoStudio}
+          title="Background Video Maker: create seamless looping videos locally"
+          aria-label="Background Video Studio"
+        >
+          <Film size={13} />
         </button>
       </div>
 
@@ -277,29 +286,19 @@ export const TopBar: React.FC<TopBarProps> = ({
             {hasLiveSlide
               ? 'LIVE'
               : openOutputCount > 0
-                ? `${openOutputCount} Open`
+                ? `${openOutputCount}`
                 : 'Ready'}
           </span>
         </div>
 
         <button
           type="button"
-          className="nav-pill"
-          onClick={onOpenVideoStudio}
-          title="Create original seamless looping background videos locally"
-        >
-          <Film size={14} />
-          <span>Studio</span>
-        </button>
-
-        <button
-          type="button"
-          className="btn-secondary"
+          className="btn-secondary topbar-compact-btn"
           onClick={onOpenIpadChords}
           title="Share read-only live chord charts with iPads over local Wi-Fi or export offline songbooks"
         >
           {ipadServerRunning && <span className="dot green" />}
-          <Smartphone size={14} />
+          <Smartphone size={13} />
           <span>
             iPad{ipadServerRunning && ipadConnectedClients > 0 ? ` (${ipadConnectedClients})` : ''}
           </span>
@@ -307,24 +306,35 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         <button
           type="button"
-          className="btn-secondary"
+          className="btn-secondary topbar-compact-btn"
           onClick={onOpenRemote}
           title="Open PIN-protected operator Phone Remote over local Wi-Fi"
         >
           {remoteServerRunning && <span className="dot green" />}
-          <Smartphone size={14} />
+          <Radio size={13} />
           <span>
             Remote{remoteServerRunning && remoteConnectedClients > 0 ? ` (${remoteConnectedClients})` : ''}
           </span>
         </button>
 
-        <button type="button" className="btn-secondary" onClick={onOpenDisplay}>
-          <Monitor size={14} />
+        <button
+          type="button"
+          className="btn-secondary topbar-compact-btn"
+          onClick={onOpenDisplay}
+          title="Display Manager: connect 4+ screens and Test Patterns"
+        >
+          <Monitor size={13} />
           <span>Display</span>
         </button>
 
-        <button type="button" className="btn-secondary" onClick={onOpenSettings} title="Settings">
-          <Settings size={14} />
+        <button
+          type="button"
+          className="btn-secondary topbar-compact-btn"
+          onClick={onOpenSettings}
+          title="Settings"
+          aria-label="Settings"
+        >
+          <Settings size={13} />
         </button>
       </div>
     </header>

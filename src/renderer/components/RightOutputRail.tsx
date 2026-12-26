@@ -428,7 +428,19 @@ export const RightOutputRail: React.FC<RightOutputRailProps> = ({
             )}
 
             {previewOutput && (
-              <span className="mini-preview-badge" style={{ zIndex: 10 }}>
+              <span
+                className="mini-preview-badge"
+                style={{
+                  zIndex: 10,
+                  top: 3,
+                  left: 5,
+                  fontSize: 8.5,
+                  padding: '1px 4px',
+                  opacity: 0.65,
+                  pointerEvents: 'none',
+                  display: previewOutput.blanked || activePattern ? 'inline-block' : 'none',
+                }}
+              >
                 {previewOutput.name}
                 {previewOutput.blanked ? ' · Blanked' : ''}
                 {activePattern ? ' · Pattern' : ''}

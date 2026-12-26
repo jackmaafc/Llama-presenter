@@ -189,6 +189,8 @@ export interface AppSettings {
   mcp?: import('./mcp').McpSettings;
   /** Phase 7: Customizable keyboard shortcut map */
   shortcuts?: import('./shortcuts').KeyboardShortcutMap;
+  /** Phase 8: Whether the new-user welcome walkthrough has been completed or skipped */
+  onboardingCompleted?: boolean;
 }
 
 export interface IpadInterfaceInfo {

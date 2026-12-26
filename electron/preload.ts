@@ -111,6 +111,7 @@ const api: ChurchDeskApi = {
   previewProPresenterDialog: () => ipcRenderer.invoke('propresenter:previewDialog'),
   getExternalToolsStatus: () => ipcRenderer.invoke('tools:status'),
   importMediaBuffer: (input) => ipcRenderer.invoke('media:importBuffer', input),
+  convertMediaToMp4: (itemId) => ipcRenderer.invoke('media:convertToMp4', itemId),
 
   // Phone Remote Control (Phase 7)
   getRemoteStatus: () => ipcRenderer.invoke('remote:status'),

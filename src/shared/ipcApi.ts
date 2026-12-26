@@ -166,6 +166,7 @@ export interface ChurchDeskApi {
     filename: string;
     bytes: Uint8Array | ArrayBuffer;
   }): Promise<OperationResult<MediaItem>>;
+  convertMediaToMp4(itemId: string): Promise<OperationResult<MediaItem>>;
 
   // Phone Remote Control (Phase 7 — separate PIN & session from read-only iPad view)
   getRemoteStatus(): Promise<OperationResult<RemoteServerStatus>>;

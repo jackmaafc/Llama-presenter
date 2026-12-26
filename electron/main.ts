@@ -54,6 +54,7 @@ import {
 } from './services/ipcValidation';
 import { LibraryService } from './services/libraryService';
 import { McpServer } from './services/mcpServer';
+import { rasterizePresentationSlides, transcodeMediaItemToMp4 } from './services/mediaBridgeService';
 import { serveCdmediaResponse } from './services/mediaService';
 import { detectNdiRuntime } from './services/ndiService';
 import { generateRandomPin, hashPin, validatePinFormat } from './services/pinAuth';
@@ -1188,8 +1189,31 @@ function registerIpcHandlers(): void {
       });
       if (result.canceled || result.filePaths.length === 0) return null;
       const imported = await importPresentationFile(result.filePaths[0]);
-      const saved = libraryService!.savePresentation(imported.deck);
-      return { deck: saved, warnings: imported.warnings };
+      let finalDeck = imported.deck;
+      const warnings = [...imported.warnings];
+      const tools = detectExternalTools();
+      if (tools.libreOfficeInstalled || path.extname(result.filePaths[0]).toLowerCase() === '.pdf') {
+        try {
+          const rast = await rasterizePresentationSlides({
+            sourceFilePath: result.filePaths[0],
+            deck: finalDeck,
+            mediaService: libraryService!.getMediaService(),
+          });
+          finalDeck = rast.deck;
+          warnings.push(...rast.warnings);
+          if (rast.slidesRasterized > 0) {
+            warnings.push(`Rendered ${rast.slidesRasterized} slide image(s) locally into your media library.`);
+          }
+        } catch (err) {
+          warnings.push(
+            err instanceof Error
+              ? `Slide image rendering skipped: ${err.message}`
+              : 'Slide image rendering skipped; extracted text slides were saved.',
+          );
+        }
+      }
+      const saved = libraryService!.savePresentation(finalDeck);
+      return { deck: saved, warnings };
     }),
   );
 
@@ -1212,6 +1236,17 @@ function registerIpcHandlers(): void {
     wrapIpc(() => {
       const { filename, bytes } = validateMediaBufferImport(payload);
       return libraryService!.getMediaService().importBuffer(filename, bytes);
+    }),
+  );
+
+  ipcMain.handle('media:convertToMp4', (_event, itemId: unknown) =>
+    wrapIpc(async () => {
+      const safeId = validateIdString(itemId, 'media item ID');
+      const result = await transcodeMediaItemToMp4({
+        mediaService: libraryService!.getMediaService(),
+        itemId: safeId,
+      });
+      return result.mediaItem;
     }),
   );
 

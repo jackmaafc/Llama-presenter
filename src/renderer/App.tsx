@@ -117,6 +117,7 @@ import { LooksModal } from './components/LooksModal';
 import { MediaInspectorModal } from './components/MediaInspectorModal';
 import { MediaTray } from './components/MediaTray';
 import { MessagesView } from './components/MessagesView';
+import { OnboardingModal } from './components/OnboardingModal';
 import { PhoneRemoteModal } from './components/PhoneRemoteModal';
 import { PlaylistModal } from './components/PlaylistModal';
 import { PresentationsView } from './components/PresentationsView';
@@ -314,6 +315,7 @@ export const App: React.FC = () => {
   const [remoteModalOpen, setRemoteModalOpen] = useState(false);
   const [videoStudioOpen, setVideoStudioOpen] = useState(false);
   const [proPresenterOpen, setProPresenterOpen] = useState(false);
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
 
   // Modals
   const [songEditorState, setSongEditorState] = useState<{
@@ -386,6 +388,9 @@ export const App: React.FC = () => {
     if (Array.isArray(snap.presentations)) {
       setPresentations(snap.presentations);
       setActivePresentationId((prev) => prev || snap.presentations?.[0]?.id || null);
+    }
+    if (snap.settings.onboardingCompleted === false) {
+      setOnboardingOpen(true);
     }
     audioEngine.updateRouting(snap.settings.audio ?? createDefaultAudioRoutingSettings());
     if (Array.isArray(snap.bibles)) {
@@ -3407,6 +3412,7 @@ export const App: React.FC = () => {
           indexSongCount={indexSongCount}
           mcpStatus={mcpStatus}
           onMcpStatusChange={setMcpStatus}
+          onStartWelcomeTour={() => setOnboardingOpen(true)}
           onClose={() => setSettingsModalState({ open: false, tab: 'library' })}
           onOpenFolder={() => void handleOpenFolder()}
           onChooseFolder={() => void handleChooseFolder()}
@@ -3479,6 +3485,13 @@ export const App: React.FC = () => {
             onDeleteItem={handleDeleteMediaItem}
             onTogglePlaylistMembership={handleToggleMediaPlaylistMembership}
             onSendLive={(item) => handleSelectMedia(item)}
+            onMediaCreated={(created) => {
+              setMediaLibrary((prev) => ({
+                ...prev,
+                items: [...prev.items, created],
+              }));
+              showToast(`Created H.264 MP4 "${created.name}".`, 'success');
+            }}
           />
         );
       })()}
@@ -3544,6 +3557,22 @@ export const App: React.FC = () => {
         <ProPresenterImportModal
           onClose={() => setProPresenterOpen(false)}
           onImportSongs={handleImportProPresenterSongs}
+        />
+      )}
+
+      {onboardingOpen && (
+        <OnboardingModal
+          libraryPath={settings.libraryPath}
+          onComplete={() => {
+            setOnboardingOpen(false);
+            if (!settings.onboardingCompleted) {
+              void handleSaveSettingsPatch({ onboardingCompleted: true });
+            }
+          }}
+          onOpenDisplay={() => setDisplayModalState({ open: true })}
+          onOpenQuickImport={() =>
+            setSongEditorState({ mode: 'quick-import', song: createEmptySong('en') })
+          }
         />
       )}
 

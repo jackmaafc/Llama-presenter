@@ -4,6 +4,28 @@ All notable releases of **ChurchDesk** are documented in this file.
 
 ---
 
+## [v0.8.0] — Phase 8: Packaging, First-Run Onboarding Tour, Visual QA Polish & FFmpeg/LibreOffice Bridges
+
+### Added
+- **Desktop App Packaging (`electron-builder.yml` & `scripts/generate-icons.mjs`):**
+  - Generated original multi-resolution `build/icon.png` (512×512) and `build/icon.ico` (16–256px) directly from the ChurchDesk logo mark.
+  - Added `build:icons`, `dist:dir`, `dist:win` (NSIS `.exe` + portable), and `dist:mac` (`.dmg` + `.zip` for arm64 & x64) scripts.
+  - Moved `electron` to `devDependencies` and added `author` field in `package.json`; verified `npm run dist:dir` builds `release/win-unpacked/ChurchDesk.exe`.
+- **Optional Local FFmpeg & LibreOffice Bridges (`electron/services/mediaBridgeService.ts`):**
+  - Safe `execFile`-based **FFmpeg** `.webm` → H.264 `.mp4` transcoding (`-c:v libx264 -pix_fmt yuv420p -movflags +faststart -an`), wired into **Video Studio** (`Also transcode to universal H.264 .mp4` when FFmpeg is detected) and **Media Inspector** (`Convert to MP4 (FFmpeg)`).
+  - Safe `execFile`-based **LibreOffice + Poppler (`pdftoppm`)** slide rasterization attaching `cdmedia://` PNG slide images onto imported `.pptx`/`.odp`/`.pdf` decks when installed locally (with honest fallback when absent).
+  - Projector renders rasterized slide images cleanly with `object-fit: contain`.
+- **Accessible First-Run Onboarding Walkthrough (`OnboardingModal.tsx`):**
+  - Keyboard-accessible 7-step setup tour (`ArrowLeft`/`ArrowRight`, `Escape` to skip, focus management, ARIA dialog/progress semantics) shown automatically when `settings.onboardingCompleted === false` and re-openable anytime from **Settings → About → Start Welcome Tour**.
+
+### Fixed (Live Electron Visual QA)
+- Refactored `TopBar` layout, removed wrapping `"Phase 7"` badge, switched secondary actions (`Import`, `New Song`, `Templates`, `Studio`) to crisp icon pills, and tightened spacing so every control fits on one clean row with zero clipping at `1426×827`.
+- Stacked labels and full-width inputs/textareas inside `PresentationsView` (`Decks`) slide editor and added clean 3-line clamping on slide preview cards.
+- Aligned `Resolution` and `Quality` dropdowns horizontally inside `VideoStudioModal`.
+- Cleaned up `mini-preview-badge` placement inside `RightOutputRail` so live lyrics never overlap the badge.
+
+---
+
 ## [v0.7.0] — Phase 7: Presentations, Importers, Phone Remote, Local MCP Server, Video Studio & Shortcuts
 
 ### Added

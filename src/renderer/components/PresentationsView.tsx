@@ -329,31 +329,40 @@ export const PresentationsView: React.FC<PresentationsViewProps> = ({
                 </div>
 
                 <div className="cd-pres-editor-grid">
-                  <div>
-                    <label className="field-label">Slide Title</label>
-                    <input
-                      className="input"
-                      value={activeSlide.title}
-                      onChange={(e) => updateSlide(selectedSlideIdx, { title: e.target.value })}
-                    />
-                    <label className="field-label" style={{ marginTop: 8 }}>Body Text</label>
-                    <textarea
-                      className="textarea"
-                      rows={4}
-                      value={activeSlide.body}
-                      onChange={(e) => updateSlide(selectedSlideIdx, { body: e.target.value })}
-                    />
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    <div className="cd-pres-field">
+                      <label className="field-label" htmlFor="pres-slide-title">Slide Title</label>
+                      <input
+                        id="pres-slide-title"
+                        className="input"
+                        value={activeSlide.title}
+                        onChange={(e) => updateSlide(selectedSlideIdx, { title: e.target.value })}
+                      />
+                    </div>
+                    <div className="cd-pres-field">
+                      <label className="field-label" htmlFor="pres-slide-body">Body Text</label>
+                      <textarea
+                        id="pres-slide-body"
+                        className="textarea"
+                        rows={4}
+                        value={activeSlide.body}
+                        onChange={(e) => updateSlide(selectedSlideIdx, { body: e.target.value })}
+                      />
+                    </div>
                   </div>
-                  <div>
-                    <label className="field-label">Speaker Notes (private)</label>
-                    <textarea
-                      className="textarea"
-                      rows={3}
-                      value={activeSlide.notes || ''}
-                      onChange={(e) => updateSlide(selectedSlideIdx, { notes: e.target.value })}
-                    />
-                    <div style={{ display: 'flex', gap: 10, marginTop: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                      <label style={{ fontSize: 11.5, display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    <div className="cd-pres-field">
+                      <label className="field-label" htmlFor="pres-slide-notes">Speaker Notes (private)</label>
+                      <textarea
+                        id="pres-slide-notes"
+                        className="textarea"
+                        rows={4}
+                        value={activeSlide.notes || ''}
+                        onChange={(e) => updateSlide(selectedSlideIdx, { notes: e.target.value })}
+                      />
+                    </div>
+                    <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+                      <label style={{ fontSize: 11.5, display: 'flex', alignItems: 'center', gap: 6 }}>
                         BG
                         <input
                           type="color"
@@ -361,7 +370,7 @@ export const PresentationsView: React.FC<PresentationsViewProps> = ({
                           onChange={(e) => updateSlide(selectedSlideIdx, { backgroundColor: e.target.value })}
                         />
                       </label>
-                      <label style={{ fontSize: 11.5, display: 'flex', alignItems: 'center', gap: 4 }}>
+                      <label style={{ fontSize: 11.5, display: 'flex', alignItems: 'center', gap: 6 }}>
                         Text
                         <input
                           type="color"

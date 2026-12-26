@@ -39,6 +39,7 @@ interface SettingsModalProps {
   indexSongCount: number;
   mcpStatus: McpServerStatus;
   onMcpStatusChange: (status: McpServerStatus) => void;
+  onStartWelcomeTour?: () => void;
   onClose: () => void;
   onOpenFolder: () => void;
   onChooseFolder: () => void;
@@ -58,6 +59,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   indexSongCount,
   mcpStatus,
   onMcpStatusChange,
+  onStartWelcomeTour,
   onClose,
   onOpenFolder,
   onChooseFolder,
@@ -535,6 +537,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div>• <strong>No accounts or cloud lock-in:</strong> your files stay on your computer in readable text format.</div>
                 <div>• <strong>No billing, no watermarks, no usage limits:</strong> unlimited songs, playlists, languages, and screens.</div>
               </div>
+              {onStartWelcomeTour && (
+                <div>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => {
+                      onClose();
+                      onStartWelcomeTour();
+                    }}
+                  >
+                    Start Welcome Tour
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>

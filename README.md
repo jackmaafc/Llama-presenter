@@ -19,8 +19,10 @@ Your songs, playlists, Bible files, media, slide templates, and stage settings s
 9. [Slide Templates, Media & Transitions](#9-slide-templates-media--transitions)
 10. [Phase 5 Studio Tools: Stage, Timers, Messages, Props, Looks, Actions & Test Patterns](#10-phase-5-studio-tools-stage-timers-messages-props-looks-actions--test-patterns)
 11. [Phase 6 Broadcast & Audio: Lower Thirds, OBS Browser Source, NDI Readiness, Music Player & Audio Routing](#11-phase-6-broadcast--audio-lower-thirds-obs-browser-source-ndi-readiness-music-player--audio-routing)
-12. [Backups & Moving to Another Computer](#12-backups--moving-to-another-computer)
-13. [Troubleshooting & Safety Notes](#13-troubleshooting--safety-notes)
+12. [Phase 7 Pro Tools & AI: Presentations, ProPresenter Import, Phone Remote, MCP Server, Video Studio & Shortcuts](#12-phase-7-pro-tools--ai-presentations-propresenter-import-phone-remote-mcp-server-video-studio--shortcuts)
+13. [Phase 8 Packaging, First-Run Tour & FFmpeg / LibreOffice Bridges](#13-phase-8-packaging-first-run-tour--ffmpeg--libreoffice-bridges)
+14. [Backups & Moving to Another Computer](#14-backups--moving-to-another-computer)
+15. [Troubleshooting & Safety Notes](#15-troubleshooting--safety-notes)
 
 ---
 
@@ -306,18 +308,68 @@ Open **Broadcast → Stream Links (OBS / vMix / Ecamm)**:
 
 ---
 
-## 12. Backups & Moving to Another Computer
+## 12. Phase 7 Pro Tools & AI: Presentations, ProPresenter Import, Phone Remote, MCP Server, Video Studio & Shortcuts
 
-Open **Settings → Library & Backups**:
-- **Create Backup Now:** Saves a timestamped `.zip` snapshot inside `backups/` (ChurchDesk keeps up to 10 rolling backups by default).
-- **Restore Backup:** Restores songs, playlists, templates, media library metadata, `audio-library.json`, and `stage-studio.json` cleanly.
-- **Export Library ZIP / Import Library ZIP:** Packages your library (songs, playlists, bibles, media, `templates.json`, `media-library.json`, `audio-library.json`, `stage-studio.json`, and safe display/language/lower-third/audio settings — excluding your hashed iPad PIN and `streamToken` for security) so you can move to another Windows or Mac computer anytime.
+### Presentations Workspace (`Decks` Tab)
+- Built-in templates (*Sunday Welcome Pack*, *Sermon Outline*, *Tithes & Offering*, *Blank Deck*).
+- Add, duplicate, delete, and reorder slides, write private speaker notes, customize slide background/text colors, toggle **Loop slides**, and control **Show on stream** per deck or per slide.
+- Import **PowerPoint (`.pptx`)**, **OpenDocument (`.odp`)**, and **PDF (`.pdf`)** files safely: text, speaker notes, and PDF page metadata are extracted locally with zip-slip/size guards (and if LibreOffice + Poppler `pdftoppm` are installed, slides are also rasterized to PNG images!).
+
+### ProPresenter Song Import (`Libraries` Upload Button)
+- Supports **`.pro6` XML** (with base64 RTF decoding), **JSON `.pro`**, **`.proBundle` ZIP archives**, and best-effort RTF scanning for binary ProPresenter 7 `.pro` files.
+- Previews extracted sections and **deduplicates repeated lyric slides** before adding songs to your library. Themes, media, Looks, Props, and Actions are not imported.
+
+### Phone Remote Control (Top Bar → `Remote`)
+- Operator mobile web controller served on local Wi-Fi (default port `41702`) — **completely separate** from the read-only iPad Chord View (separate hashed `remotePinHash`, rate limiter, `cd_remote_session` `HttpOnly; SameSite=Strict` cookie, and cross-origin `Origin` defense).
+- Large touch controls: Prev/Next slide, Jump to Slide, Blank Audience/Stream/Stage, Clear Lyrics/All, Recall Looks A–D, Stage Timer (`Start/Pause`, `-1m`, `+1m`, `Reset`), quick Stage Message, and Playlist item switching.
+
+### Local Opt-In MCP Server (`Settings → Agents (MCP)`)
+- **Off by default.** Binds strictly to `127.0.0.1:41703`, blocks any browser `Origin` header (anti-DNS-rebinding/CSRF), and requires a rotatable bearer token checked with `crypto.timingSafeEqual`.
+- Exposes **content-only** tools (`list_songs`, `get_song`, `create_song`, `update_song`, `list_playlists`, `create_or_update_playlist`, `list_presentations`, `create_or_update_presentation`, `list_templates`, `list_media`, `list_looks`) plus a live activity log and ready copy-paste snippets for **Claude Code**, **Codex CLI**, and **Gemini CLI**.
+- **Hard safety boundary:** AI agents cannot go live, advance slides, blank/clear outputs, trigger Actions, change PINs/tokens, or read arbitrary disk paths.
+
+### Background Video Maker (`Studio` Icon / `Media Tray → Make Video…`)
+- **12 original procedural Canvas 2D seamless-loop looks:** *Dawn Rays*, *Soft Bokeh*, *Slow Clouds*, *Golden Dust*, *Deep Ocean*, *Prism Drift*, *Starfield*, *Aurora Veil*, *Warm Ember*, *Stained Light*, *Minimal Breathing*, and *Geometric Mesh*.
+- 6 colourway presets + custom hex stops, loop length (`4–20s`), motion cycles (`1–3×`), resolution presets (`720p` through `4K UHD`, Vertical `9:16`, Square, `4:3`, Ultrawide), and quality presets (`Draft`/`Standard`/`High`).
+- Renders locally to `.webm` via `MediaRecorder` and saves directly into your Media Library via magic-byte validation (`MediaService.importBuffer`).
+
+### Custom Keyboard Shortcuts (`Settings → Shortcuts`)
+- Click any action to rebind hotkeys for Next/Prev Slide, Clear Lyrics/All, Blank Audience/Stream/Stage (`F1–F3`), Focus Search (`Ctrl+K`), Looks A–D (`Alt+1..4`), and Workspace switching (`Ctrl+1..6`). Includes real-time conflict detection and **Reset Defaults**.
 
 ---
 
-## 13. Troubleshooting & Safety Notes
+## 13. Phase 8 Packaging, First-Run Tour & FFmpeg / LibreOffice Bridges
+
+### First-Run New-User Walkthrough
+- On first launch (`onboardingCompleted: false`), ChurchDesk displays a clean, keyboard-accessible **7-step Quick Setup Tour** (`ArrowLeft`/`ArrowRight`, `Escape` to skip) covering the 4-zone console, songs & multi-language search, playlists, 4+ displays, Scripture/Decks/Messages/Stage, iPad/Remote/OBS/Music, and backups.
+- Replay it anytime from **Settings → About → Start Welcome Tour**.
+
+### Standalone Desktop Packaging (`electron-builder`)
+ChurchDesk includes custom multi-size icons (`build/icon.svg`, `build/icon.png`, `build/icon.ico`) generated with zero extra dependencies (`scripts/generate-icons.mjs`) and cross-platform packaging rules in `electron-builder.yml`:
+- **Generate icons:** `npm run build:icons`
+- **Build unpacked app folder (fast verification):** `npm run dist:dir` (outputs `release/win-unpacked/ChurchDesk.exe` on Windows)
+- **Build Windows Installer (`.exe` NSIS + portable):** `npm run dist:win`
+- **Build macOS Installer (`.dmg` + `.zip` for Apple Silicon & Intel):** `npm run dist:mac` *(run on macOS)*
+- *Note:* Unsigned personal builds work locally, though Windows SmartScreen or macOS Gatekeeper may show an "unverified developer" prompt on first launch unless you add your own signing certificate.
+
+### Optional Local FFmpeg & LibreOffice Bridges
+- **FFmpeg (`.webm` → H.264 `.mp4`):** When FFmpeg is installed locally (read-only detection via `PATH` or standard folders), **Video Studio** offers an **Also transcode to universal H.264 `.mp4`** checkbox and **Media Inspector** shows a **Convert to MP4 (FFmpeg)** button for non-MP4 videos. Uses `execFile` with explicit arguments (never shell interpolation).
+- **LibreOffice + Poppler (`pdftoppm`):** When installed locally, importing `.pptx`, `.odp`, or `.pdf` in **Decks** automatically renders slide pages to PNG images and stores them via `cdmedia://` behind each slide. Without LibreOffice/Poppler, text and notes extraction still works completely offline.
+
+---
+
+## 14. Backups & Moving to Another Computer
+
+Open **Settings → Library & Backups**:
+- **Create Backup Now:** Saves a timestamped `.zip` snapshot inside `backups/` (ChurchDesk keeps up to 10 rolling backups by default).
+- **Restore Backup:** Restores songs, playlists, templates, `presentations.json`, media library metadata, `audio-library.json`, and `stage-studio.json` cleanly while preserving local PIN hashes and tokens.
+- **Export Library ZIP / Import Library ZIP:** Packages your library (songs, playlists, bibles, media catalog, `presentations.json`, `templates.json`, `audio-library.json`, `stage-studio.json`, and safe settings — **stripping** `ipadPinHash`, `remotePinHash`, `streamToken`, and `mcp.token` and forcing `mcp.enabled: false` on external exports).
+
+---
+
+## 15. Troubleshooting & Safety Notes
 
 - **Stage / Projector screen looks blank:** Check the top status pills (`Audience`, `Stream`, `Stage`) on the right rail — if a dot is amber, that output is blanked (click the pill to unblank it). Also check that your **Audience Look** isn't hiding Lyrics or Media (click **A** for `Default`), and check **Display → Test Patterns…** to confirm no test pattern is still active.
-- **iPad cannot connect:** Make sure your computer and iPad are on the **same Wi-Fi network** (or phone hotspot), confirm the **iPad Chords** server shows **Running**, and check your Windows/Mac firewall prompt.
-- **Search seems out of date after editing files manually outside ChurchDesk:** Open **Settings → Library & Backups** and click **Rebuild Index**.
-- **Privacy & offline design:** ChurchDesk stores everything locally on your computer, validates imported ZIPs and media files inside your library folder, renders lyrics/messages as plain text (no unsafe HTML execution), and makes no background internet calls.
+- **iPad or Phone Remote cannot connect:** Make sure your computer and mobile device are on the **same Wi-Fi network** (or phone hotspot), confirm the server shows **Running**, confirm a PIN is set, and allow ChurchDesk through the Windows/Mac firewall prompt on Private networks.
+- **Search seems out of date after editing files manually outside ChurchDesk:** Open **Settings → Library & Backups** and click **Rebuild Search Index**.
+- **Privacy & offline design:** ChurchDesk stores everything locally on your computer, validates imported ZIPs and media files inside your library folder, renders lyrics/messages as plain text (no unsafe HTML execution), strips secrets from portable exports, and makes no background internet calls.

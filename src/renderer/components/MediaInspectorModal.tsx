@@ -11,6 +11,7 @@ import {
   type MediaScaling,
 } from '@shared/media';
 import { applyMediaSinkId } from '../audio/audioEngine';
+import { getApi } from '../utils/api';
 
 interface MediaInspectorModalProps {
   item: MediaItem;
@@ -21,6 +22,7 @@ interface MediaInspectorModalProps {
   onDeleteItem: (itemId: string) => Promise<void>;
   onTogglePlaylistMembership: (playlistId: string, itemId: string, member: boolean) => Promise<void>;
   onSendLive: (item: MediaItem) => void;
+  onMediaCreated?: (item: MediaItem) => void;
 }
 
 export const MediaInspectorModal: React.FC<MediaInspectorModalProps> = ({
@@ -32,6 +34,7 @@ export const MediaInspectorModal: React.FC<MediaInspectorModalProps> = ({
   onDeleteItem,
   onTogglePlaylistMembership,
   onSendLive,
+  onMediaCreated,
 }) => {
   const [name, setName] = useState(item.name);
   const [scaling, setScaling] = useState<MediaScaling>(item.scaling);
@@ -47,6 +50,8 @@ export const MediaInspectorModal: React.FC<MediaInspectorModalProps> = ({
   const [newCueLabel, setNewCueLabel] = useState('');
   const [newCueTime, setNewCueTime] = useState('0');
   const [saving, setSaving] = useState(false);
+  const [convertingMp4, setConvertingMp4] = useState(false);
+  const [mp4Note, setMp4Note] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
   const previewBgVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -457,18 +462,44 @@ export const MediaInspectorModal: React.FC<MediaInspectorModalProps> = ({
         </div>
 
         <div className="modal-footer">
-          <div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             {!isBuiltIn && (
               <button
                 type="button"
                 className="btn-danger"
-                disabled={saving}
+                disabled={saving || convertingMp4}
                 onClick={() => void handleDelete()}
               >
                 <Trash2 size={13} />
                 <span>Delete Media</span>
               </button>
             )}
+            {!isBuiltIn && item.kind === 'video' && item.filename && !item.filename.toLowerCase().endsWith('.mp4') && (
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={saving || convertingMp4}
+                onClick={() => {
+                  setErrorMsg(null);
+                  setMp4Note(null);
+                  setConvertingMp4(true);
+                  void getApi()
+                    .convertMediaToMp4(item.id)
+                    .then((res) => {
+                      if (!res.ok || !res.data) {
+                        setErrorMsg(res.error || 'MP4 conversion failed.');
+                        return;
+                      }
+                      onMediaCreated?.(res.data);
+                      setMp4Note(`Created H.264 MP4: "${res.data.name}"`);
+                    })
+                    .finally(() => setConvertingMp4(false));
+                }}
+              >
+                <span>{convertingMp4 ? 'Converting MP4…' : 'Convert to MP4 (FFmpeg)'}</span>
+              </button>
+            )}
+            {mp4Note && <span style={{ fontSize: 11.5, color: '#37b28e' }}>{mp4Note}</span>}
           </div>
           <div className="row-wrap">
             <button type="button" className="btn-secondary" onClick={onClose}>

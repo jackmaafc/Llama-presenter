@@ -32,6 +32,7 @@ export const VideoStudioModal: React.FC<VideoStudioModalProps> = ({
   const [quality, setQuality] = useState<VideoQualityPreset>('standard');
   const [title, setTitle] = useState('Dawn Rays Loop');
   const [rendering, setRendering] = useState(false);
+  const [alsoExportMp4, setAlsoExportMp4] = useState(false);
   const [progressPct, setProgressPct] = useState(0);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -151,7 +152,18 @@ export const VideoStudioModal: React.FC<VideoStudioModalProps> = ({
         throw new Error(res.error || 'Could not save rendered video to Media Library.');
       }
       onSavedToMedia(res.data);
-      setStatusMsg(`Saved "${res.data.name}" (${(buffer.byteLength / (1024 * 1024)).toFixed(2)} MB) to Media Library!`);
+      if (alsoExportMp4 && externalTools?.ffmpegInstalled) {
+        setStatusMsg(`Saved WebM — transcoding H.264 MP4 via local FFmpeg…`);
+        const mp4Res = await getApi().convertMediaToMp4(res.data.id);
+        if (mp4Res.ok && mp4Res.data) {
+          onSavedToMedia(mp4Res.data);
+          setStatusMsg(`Saved WebM and H.264 MP4 ("${mp4Res.data.name}") to Media Library!`);
+        } else {
+          setStatusMsg(`Saved WebM (${(buffer.byteLength / (1024 * 1024)).toFixed(2)} MB). MP4 transcode skipped: ${mp4Res.error || 'FFmpeg error'}`);
+        }
+      } else {
+        setStatusMsg(`Saved "${res.data.name}" (${(buffer.byteLength / (1024 * 1024)).toFixed(2)} MB) to Media Library!`);
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Render failed.');
     } finally {
@@ -280,19 +292,21 @@ export const VideoStudioModal: React.FC<VideoStudioModalProps> = ({
                 </div>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 8 }}>
-                <div>
-                  <label className="field-label">Resolution</label>
-                  <select className="select" value={resId} onChange={(e) => setResId(e.target.value)}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 8 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <label className="field-label" htmlFor="vs-res">Resolution</label>
+                  <select id="vs-res" className="select" style={{ width: '100%' }} value={resId} onChange={(e) => setResId(e.target.value)}>
                     {VIDEO_RESOLUTION_PRESETS.map((r) => (
                       <option key={r.id} value={r.id}>{r.label}</option>
                     ))}
                   </select>
                 </div>
-                <div>
-                  <label className="field-label">Quality</label>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <label className="field-label" htmlFor="vs-qual">Quality</label>
                   <select
+                    id="vs-qual"
                     className="select"
+                    style={{ width: '100%' }}
                     value={quality}
                     onChange={(e) => setQuality(e.target.value as VideoQualityPreset)}
                   >
@@ -308,6 +322,16 @@ export const VideoStudioModal: React.FC<VideoStudioModalProps> = ({
                 Optional FFmpeg (for MP4 transcoding):{' '}
                 <strong>{externalTools?.ffmpegInstalled ? 'Detected' : 'Not installed'}</strong>.
               </div>
+              {externalTools?.ffmpegInstalled && (
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6, fontSize: 11.5, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={alsoExportMp4}
+                    onChange={(e) => setAlsoExportMp4(e.target.checked)}
+                  />
+                  <span>Also transcode to universal H.264 <code>.mp4</code> via FFmpeg</span>
+                </label>
+              )}
             </div>
 
             {rendering && (

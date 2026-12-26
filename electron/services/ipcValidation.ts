@@ -402,6 +402,9 @@ export function validateSettingsPatch(
   if (patch.shortcuts !== undefined) {
     next.shortcuts = validateKeyboardShortcuts(patch.shortcuts);
   }
+  if (typeof patch.onboardingCompleted === 'boolean') {
+    next.onboardingCompleted = patch.onboardingCompleted;
+  }
   if (patch.mcp !== undefined && isRecord(patch.mcp)) {
     const curMcp = current.mcp ?? { enabled: false, port: DEFAULT_MCP_PORT, token: '' };
     const nextPort =

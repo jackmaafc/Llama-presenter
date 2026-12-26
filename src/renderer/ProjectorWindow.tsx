@@ -52,6 +52,25 @@ function renderSlideContent(
 ): React.ReactNode {
   const pm = snap.slide.presentationMeta;
   if (pm) {
+    if (pm.backgroundMediaUrl) {
+      return (
+        <div
+          className="projector-fg-inner"
+          style={{
+            backgroundColor: pm.backgroundColor || '#0D0D10',
+            justifyContent: 'center',
+            alignItems: 'center',
+            padding: 0,
+          }}
+        >
+          <img
+            src={pm.backgroundMediaUrl}
+            alt={pm.slideTitle || 'Presentation slide'}
+            style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+          />
+        </div>
+      );
+    }
     return (
       <div
         className="projector-fg-inner"
