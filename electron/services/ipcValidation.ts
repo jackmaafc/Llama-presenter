@@ -6,7 +6,7 @@ import {
 } from '../../src/shared/audio';
 import { normalizeBibleBookCode, type BibleImportRequest, type BibleLicenceType, type BibleSearchOptions } from '../../src/shared/bible';
 import { normalizeSectionType, sanitizeLangCode, sanitizeSectionId, slugifySongId } from '../../src/shared/chordpro';
-import { DEFAULT_IPAD_PORT } from '../../src/shared/defaults';
+import { DEFAULT_IPAD_PORT, DEFAULT_MCP_PORT, DEFAULT_REMOTE_PORT } from '../../src/shared/defaults';
 import {
   validateLiveStudioSnapshot,
   validateStageStudioState,
@@ -26,6 +26,8 @@ import {
   validateMediaScaling,
   type MediaBackgroundState,
 } from '../../src/shared/media';
+import { validatePresentationDeck, type PresentationDeck } from '../../src/shared/presentations';
+import { validateKeyboardShortcuts } from '../../src/shared/shortcuts';
 import { validateSlideTemplate, type SlideTemplate } from '../../src/shared/templates';
 import {
   validateTransitionFavorites,
@@ -310,7 +312,7 @@ function validateOutputConfig(raw: unknown, idx: number): OutputConfig | null {
 export function validateSettingsPatch(
   current: AppSettings,
   patch: unknown,
-  options?: { allowPinHash?: boolean; allowStreamToken?: boolean },
+  options?: { allowPinHash?: boolean; allowStreamToken?: boolean; allowRemotePinHash?: boolean; allowMcpToken?: boolean },
 ): AppSettings {
   if (!isRecord(patch)) {
     throw new Error('Settings update must be an object.');
@@ -394,9 +396,34 @@ export function validateSettingsPatch(
   if (patch.audio !== undefined) {
     next.audio = validateAudioRoutingSettings(patch.audio, current.audio);
   }
+  if (typeof patch.remoteServerPort === 'number' && Number.isFinite(patch.remoteServerPort)) {
+    next.remoteServerPort = Math.round(asNumber(patch.remoteServerPort, 1024, 65535, DEFAULT_REMOTE_PORT));
+  }
+  if (patch.shortcuts !== undefined) {
+    next.shortcuts = validateKeyboardShortcuts(patch.shortcuts);
+  }
+  if (patch.mcp !== undefined && isRecord(patch.mcp)) {
+    const curMcp = current.mcp ?? { enabled: false, port: DEFAULT_MCP_PORT, token: '' };
+    const nextPort =
+      typeof patch.mcp.port === 'number' && Number.isFinite(patch.mcp.port)
+        ? Math.round(asNumber(patch.mcp.port, 1024, 65535, DEFAULT_MCP_PORT))
+        : curMcp.port;
+    const nextToken =
+      options?.allowMcpToken && typeof patch.mcp.token === 'string'
+        ? patch.mcp.token.trim().slice(0, 128)
+        : curMcp.token;
+    next.mcp = {
+      enabled: typeof patch.mcp.enabled === 'boolean' ? patch.mcp.enabled : curMcp.enabled,
+      port: nextPort,
+      token: nextToken,
+    };
+  }
   // Only accept a valid scrypt `salt:hash` when loading settings.json; renderer patches strip this explicitly.
   if (options?.allowPinHash && (patch.ipadPinHash === null || isValidStoredPinHash(patch.ipadPinHash))) {
     next.ipadPinHash = patch.ipadPinHash;
+  }
+  if (options?.allowRemotePinHash && (patch.remotePinHash === null || isValidStoredPinHash(patch.remotePinHash))) {
+    next.remotePinHash = patch.remotePinHash;
   }
 
   return next;
@@ -494,6 +521,19 @@ function validateSongSlideInput(raw: unknown): LiveState['slide'] {
   };
   if (typeof raw.reference === 'string' && raw.reference.trim()) {
     slide.reference = raw.reference.trim().slice(0, 160);
+  }
+  if (isRecord(raw.presentationMeta)) {
+    slide.presentationMeta = {
+      deckId: asString(raw.presentationMeta.deckId, 80, ''),
+      deckTitle: asString(raw.presentationMeta.deckTitle, 200, ''),
+      slideTitle: asString(raw.presentationMeta.slideTitle, 300, ''),
+      backgroundColor: asSafeColor(raw.presentationMeta.backgroundColor, '#0D0D10'),
+      textColor: asSafeColor(raw.presentationMeta.textColor, '#FDF7E8'),
+      backgroundMediaUrl: isSafeCdmediaUrl(raw.presentationMeta.backgroundMediaUrl)
+        ? (raw.presentationMeta.backgroundMediaUrl as string)
+        : null,
+      showOnStream: asBoolean(raw.presentationMeta.showOnStream, false),
+    };
   }
   return slide;
 }
@@ -702,4 +742,38 @@ export function validateAudioTrackIdList(raw: unknown): string[] {
 export function validateActiveSpeakerCardInput(raw: unknown): ActiveSpeakerCardState | null {
   if (raw === null || raw === undefined) return null;
   return validateActiveSpeakerCard(raw);
+}
+
+export function validatePresentationInput(raw: unknown): PresentationDeck {
+  return validatePresentationDeck(raw);
+}
+
+export function validateMediaBufferImport(payload: unknown): {
+  filename: string;
+  bytes: Uint8Array;
+} {
+  if (!isRecord(payload)) {
+    throw new Error('Media upload payload must be an object.');
+  }
+  const rawName = asString(payload.filename, 200).trim();
+  if (!rawName || rawName.includes('\0')) {
+    throw new Error('Invalid media filename.');
+  }
+  const baseName = path.basename(rawName);
+  const rawBytes = payload.bytes;
+  let bytes: Uint8Array;
+  if (rawBytes instanceof Uint8Array) {
+    bytes = rawBytes;
+  } else if (rawBytes instanceof ArrayBuffer) {
+    bytes = new Uint8Array(rawBytes);
+  } else {
+    throw new Error('Media bytes must be a Uint8Array or ArrayBuffer.');
+  }
+  if (bytes.byteLength <= 0) {
+    throw new Error('Rendered media file is empty.');
+  }
+  if (bytes.byteLength > 250 * 1024 * 1024) {
+    throw new Error('Rendered media file exceeds 250 MB safety limit.');
+  }
+  return { filename: baseName, bytes };
 }

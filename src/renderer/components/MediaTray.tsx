@@ -42,6 +42,7 @@ interface MediaTrayProps {
   onClearMedia: () => void;
   onInspectMedia: (item: MediaItem) => void;
   onImportMedia: () => void;
+  onOpenVideoStudio?: () => void;
   onCreatePlaylist: (name: string) => Promise<void>;
   onDeletePlaylist: (playlistId: string) => Promise<void>;
   onCleanUpUnlinked: () => Promise<void>;
@@ -64,6 +65,7 @@ export const MediaTray: React.FC<MediaTrayProps> = ({
   onClearMedia,
   onInspectMedia,
   onImportMedia,
+  onOpenVideoStudio,
   onCreatePlaylist,
   onDeletePlaylist,
   onCleanUpUnlinked,
@@ -283,6 +285,18 @@ export const MediaTray: React.FC<MediaTrayProps> = ({
                 <span>Clean Up</span>
               </button>
             </>
+          )}
+
+          {onOpenVideoStudio && (
+            <button
+              type="button"
+              className="btn-secondary media-bar-btn"
+              onClick={onOpenVideoStudio}
+              title="Open local procedural Background Video Maker"
+            >
+              <Film size={12} />
+              <span>Make Video…</span>
+            </button>
           )}
 
           <button

@@ -21,10 +21,15 @@ import type {
   SectionType,
   SongGroup,
 } from '@shared/types';
+import type { McpServerStatus } from '@shared/mcp';
+import type { KeyboardShortcutMap } from '@shared/shortcuts';
+import { createDefaultShortcutMap } from '@shared/shortcuts';
 import { formatBytes, formatDateTime } from '../utils/api';
+import { AgentsSettingsPanel } from './AgentsSettingsPanel';
 import { AudioSettingsPanel } from './AudioSettingsPanel';
+import { ShortcutsSettingsPanel } from './ShortcutsSettingsPanel';
 
-export type SettingsTab = 'library' | 'languages' | 'audio' | 'groups' | 'about';
+export type SettingsTab = 'library' | 'languages' | 'audio' | 'groups' | 'shortcuts' | 'agents' | 'about';
 
 interface SettingsModalProps {
   initialTab?: SettingsTab;
@@ -32,6 +37,8 @@ interface SettingsModalProps {
   backups: BackupEntry[];
   indexBuiltAt: string | null;
   indexSongCount: number;
+  mcpStatus: McpServerStatus;
+  onMcpStatusChange: (status: McpServerStatus) => void;
   onClose: () => void;
   onOpenFolder: () => void;
   onChooseFolder: () => void;
@@ -49,6 +56,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   backups,
   indexBuiltAt,
   indexSongCount,
+  mcpStatus,
+  onMcpStatusChange,
   onClose,
   onOpenFolder,
   onChooseFolder,
@@ -155,6 +164,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             onClick={() => setTab('groups')}
           >
             Groups ({settings.groups.length})
+          </button>
+          <button
+            type="button"
+            className={`nav-pill ${tab === 'shortcuts' ? 'active' : ''}`}
+            onClick={() => setTab('shortcuts')}
+          >
+            Shortcuts
+          </button>
+          <button
+            type="button"
+            className={`nav-pill ${tab === 'agents' ? 'active' : ''}`}
+            onClick={() => setTab('agents')}
+          >
+            Agents (MCP)
           </button>
           <button
             type="button"
@@ -469,20 +492,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           )}
 
+          {tab === 'shortcuts' && (
+            <ShortcutsSettingsPanel
+              shortcuts={settings.shortcuts ?? createDefaultShortcutMap()}
+              onSaveShortcuts={(next: KeyboardShortcutMap) => onSaveSettings({ shortcuts: next })}
+            />
+          )}
+
+          {tab === 'agents' && (
+            <AgentsSettingsPanel status={mcpStatus} onStatusChange={onMcpStatusChange} />
+          )}
+
           {tab === 'about' && (
             <div className="card-box" style={{ gap: 12 }}>
               <h3 style={{ margin: 0, fontSize: 18 }}>ChurchDesk v{APP_VERSION}</h3>
               <p style={{ margin: 0, color: 'var(--text-secondary)', lineHeight: 1.6 }}>
                 A personal, offline-first church presentation desktop app built for Windows and Mac.
-                ChurchDesk v{APP_VERSION} (Phases 1–6) includes readable ChordPro UTF-8 song storage,
+                ChurchDesk v{APP_VERSION} (Phases 1–7) includes readable ChordPro UTF-8 song storage,
                 multilingual Tamil/Malayalam/Hindi translations, rebuildable search, service playlists,
                 local Wi-Fi iPad Chord View with offline songbooks, Scripture lookup &amp; Bible import,
                 slide templates, transitions &amp; background media, Stage confidence monitor &amp; timers,
                 live Messages, Props, Audience Looks A–D, Actions macros, Display Test Patterns,
-                Broadcast Lower Thirds &amp; Speaker Cards, transparent OBS/vMix/Ecamm Browser Source
-                (<code>/lower3rd</code> &amp; <code>/stream</code>), read-only NDI Runtime readiness checks,
-                a docked Music Player &amp; Playlists (<code>cdaudio://</code>), Audio Output Routing,
-                rolling backups, safe ZIP export/import, and 4+ screen output support.
+                Broadcast Lower Thirds &amp; Speaker Cards, transparent OBS/vMix/Ecamm Browser Source,
+                read-only NDI Runtime readiness checks, a docked Music Player &amp; Playlists, Audio Output Routing,
+                Presentations workspace with <code>.pptx</code>/<code>.odp</code>/<code>.pdf</code> import,
+                ProPresenter (<code>.pro</code>/<code>.pro6</code>/<code>.proBundle</code>) song importer,
+                PIN-protected Phone Remote control, opt-in loopback-only local MCP server for AI agents,
+                custom keyboard shortcuts, and a local procedural Background Video Maker.
               </p>
               <div
                 style={{

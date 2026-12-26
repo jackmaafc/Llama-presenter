@@ -50,6 +50,49 @@ function renderSlideContent(
   baseFontPx: number,
   showChords: boolean,
 ): React.ReactNode {
+  const pm = snap.slide.presentationMeta;
+  if (pm) {
+    return (
+      <div
+        className="projector-fg-inner"
+        style={{
+          justifyContent: 'center',
+          alignItems: 'center',
+          textAlign: 'center',
+          backgroundColor: pm.backgroundColor || '#14171F',
+          color: pm.textColor || '#FDF7E8',
+          padding: '6vh 8vw',
+        }}
+      >
+        {pm.slideTitle && (
+          <div
+            style={{
+              fontSize: Math.round(baseFontPx * 1.18),
+              fontWeight: 800,
+              lineHeight: 1.2,
+              marginBottom: '2.5vh',
+            }}
+          >
+            {pm.slideTitle}
+          </div>
+        )}
+        {snap.slide.lyricsByLang?.en && (
+          <div
+            style={{
+              fontSize: Math.round(baseFontPx * 0.72),
+              lineHeight: 1.48,
+              whiteSpace: 'pre-wrap',
+              maxWidth: '82vw',
+              opacity: 0.94,
+            }}
+          >
+            {snap.slide.lyricsByLang.en}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   const justifyContent =
     snap.template.verticalAlign === 'top'
       ? 'flex-start'

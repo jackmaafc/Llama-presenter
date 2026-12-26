@@ -57,7 +57,8 @@ export function isAllowedLibraryZipPath(normalizedPath: string): boolean {
     normalizedPath === 'templates.json' ||
     normalizedPath === 'media-library.json' ||
     normalizedPath === 'stage-studio.json' ||
-    normalizedPath === 'audio-library.json'
+    normalizedPath === 'audio-library.json' ||
+    normalizedPath === 'presentations.json'
   ) {
     return true;
   }

@@ -11,7 +11,14 @@ import type {
 } from './bible';
 import type { StageStudioState } from './looksActions';
 import type { ActiveSpeakerCardState, NdiRuntimeStatus } from './lowerThirds';
+import type { McpServerStatus } from './mcp';
 import type { MediaItem, MediaLibraryData, MediaPlaylist } from './media';
+import type {
+  ExternalToolsStatus,
+  PresentationDeck,
+  ProPresenterImportPreview,
+} from './presentations';
+import type { RemoteCommand, RemoteLiveSnapshot, RemoteServerStatus } from './remote';
 import type { SlideTemplate } from './templates';
 import type {
   AppSettings,
@@ -148,6 +155,32 @@ export interface ChurchDeskApi {
   }): Promise<OperationResult<void>>;
   getNdiStatus(): Promise<OperationResult<NdiRuntimeStatus>>;
 
+  // Presentations & Importers (Phase 7)
+  listPresentations(): Promise<OperationResult<PresentationDeck[]>>;
+  savePresentation(deck: PresentationDeck): Promise<OperationResult<PresentationDeck>>;
+  deletePresentation(deckId: string): Promise<OperationResult<PresentationDeck[]>>;
+  importPresentationDialog(): Promise<OperationResult<{ deck: PresentationDeck; warnings: string[] } | null>>;
+  previewProPresenterDialog(): Promise<OperationResult<ProPresenterImportPreview | null>>;
+  getExternalToolsStatus(): Promise<OperationResult<ExternalToolsStatus>>;
+  importMediaBuffer(input: {
+    filename: string;
+    bytes: Uint8Array | ArrayBuffer;
+  }): Promise<OperationResult<MediaItem>>;
+
+  // Phone Remote Control (Phase 7 — separate PIN & session from read-only iPad view)
+  getRemoteStatus(): Promise<OperationResult<RemoteServerStatus>>;
+  startRemoteServer(options?: { host?: string; port?: number }): Promise<OperationResult<RemoteServerStatus>>;
+  stopRemoteServer(): Promise<OperationResult<RemoteServerStatus>>;
+  setRemotePin(options: { pin?: string; generateRandom?: boolean }): Promise<OperationResult<IpadSetPinResult>>;
+  clearRemotePin(): Promise<OperationResult<IpadSetPinResult>>;
+  publishRemoteState(snapshot: RemoteLiveSnapshot): Promise<OperationResult<void>>;
+
+  // Local Opt-in MCP Server (Phase 7 — loopback 127.0.0.1 only, off by default)
+  getMcpStatus(): Promise<OperationResult<McpServerStatus>>;
+  setMcpEnabled(enabled: boolean, port?: number): Promise<OperationResult<McpServerStatus>>;
+  rotateMcpToken(): Promise<OperationResult<{ status: McpServerStatus; token: string }>>;
+  revealMcpToken(): Promise<OperationResult<string>>;
+
   // Events (unsubscribe returned)
   onLiveStateUpdated(callback: (state: LiveState) => void): () => void;
   onSettingsUpdated(callback: (settings: AppSettings) => void): () => void;
@@ -156,5 +189,9 @@ export interface ChurchDeskApi {
   onDisplaysChanged(callback: (displays: DisplayInfo[]) => void): () => void;
   onIpadStatusChanged(callback: (status: IpadServerStatus) => void): () => void;
   onStreamStatusChanged(callback: (status: StreamServerStatus) => void): () => void;
+  onRemoteStatusChanged(callback: (status: RemoteServerStatus) => void): () => void;
+  onRemoteCommand(callback: (cmd: RemoteCommand) => void): () => void;
+  onMcpStatusChanged(callback: (status: McpServerStatus) => void): () => void;
+  onLibraryMutated(callback: (kind: 'songs' | 'playlists' | 'presentations') => void): () => void;
   onMediaEnded(callback: (payload: { itemId: string; revision: number }) => void): () => void;
 }

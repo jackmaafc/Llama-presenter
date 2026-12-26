@@ -4480,3 +4480,161 @@
   padding-top: 6px;
   border-top: 1px solid var(--border-subtle);
 }
+
+/* Phase 7 — Presentations Workspace */
+.cd-pres-workspace {
+  display: grid;
+  grid-template-columns: 260px 1fr;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  background: var(--bg-app);
+}
+
+.cd-pres-sidebar {
+  border-right: 1px solid var(--border-subtle);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  background: #191919;
+}
+
+.cd-pres-sidebar-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.cd-pres-deck-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+}
+
+.cd-pres-tools-note {
+  font-size: 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px;
+  border-radius: 6px;
+  background: #141414;
+  border: 1px solid var(--border-subtle);
+}
+
+.cd-pres-main {
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+  gap: 12px;
+  overflow-y: auto;
+  min-width: 0;
+}
+
+.cd-pres-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.cd-pres-title-input {
+  flex: 1;
+  min-width: 200px;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.cd-pres-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.cd-pres-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+  gap: 10px;
+}
+
+.cd-pres-card {
+  border-radius: 8px;
+  border: 2px solid var(--border-subtle);
+  padding: 10px;
+  aspect-ratio: 16 / 9;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow: hidden;
+  cursor: pointer;
+  transition: border-color 120ms ease;
+}
+
+.cd-pres-card.selected {
+  border-color: var(--accent);
+}
+
+.cd-pres-card.live {
+  border-color: #e05a47;
+  box-shadow: 0 0 0 1px #e05a47;
+}
+
+.cd-pres-card-top {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  opacity: 0.72;
+  font-weight: 700;
+}
+
+.cd-pres-live-badge {
+  background: #e05a47;
+  color: #fff;
+  border-radius: 3px;
+  padding: 1px 4px;
+  font-size: 9px;
+}
+
+.cd-pres-card-title {
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.cd-pres-card-body {
+  font-size: 11px;
+  opacity: 0.85;
+  white-space: pre-wrap;
+  overflow: hidden;
+}
+
+.cd-pres-editor {
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: #1a1a1a;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cd-pres-editor-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cd-pres-editor-grid {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 12px;
+}

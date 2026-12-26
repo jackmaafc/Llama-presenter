@@ -1,9 +1,9 @@
 {
   "name": "churchdesk",
   "productName": "ChurchDesk",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
-  "description": "Local-first multi-screen church presentation desktop app (Phase 6)",
+  "description": "Local-first multi-screen church presentation desktop app (Phase 7)",
   "main": "dist-electron/electron/main.js",
   "scripts": {
     "dev:renderer": "vite",

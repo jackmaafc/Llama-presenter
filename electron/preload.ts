@@ -1,5 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { ChurchDeskApi } from '../src/shared/ipcApi';
+import type { McpServerStatus } from '../src/shared/mcp';
+import type { RemoteCommand, RemoteServerStatus } from '../src/shared/remote';
 import type { SlideTemplate } from '../src/shared/templates';
 import type {
   AppSettings,
@@ -101,6 +103,29 @@ const api: ChurchDeskApi = {
   publishStreamState: (input) => ipcRenderer.invoke('stream:publishState', input),
   getNdiStatus: () => ipcRenderer.invoke('ndi:status'),
 
+  // Presentations & Importers (Phase 7)
+  listPresentations: () => ipcRenderer.invoke('presentation:list'),
+  savePresentation: (deck) => ipcRenderer.invoke('presentation:save', deck),
+  deletePresentation: (deckId) => ipcRenderer.invoke('presentation:delete', deckId),
+  importPresentationDialog: () => ipcRenderer.invoke('presentation:importDialog'),
+  previewProPresenterDialog: () => ipcRenderer.invoke('propresenter:previewDialog'),
+  getExternalToolsStatus: () => ipcRenderer.invoke('tools:status'),
+  importMediaBuffer: (input) => ipcRenderer.invoke('media:importBuffer', input),
+
+  // Phone Remote Control (Phase 7)
+  getRemoteStatus: () => ipcRenderer.invoke('remote:status'),
+  startRemoteServer: (options) => ipcRenderer.invoke('remote:start', options),
+  stopRemoteServer: () => ipcRenderer.invoke('remote:stop'),
+  setRemotePin: (options) => ipcRenderer.invoke('remote:setPin', options),
+  clearRemotePin: () => ipcRenderer.invoke('remote:clearPin'),
+  publishRemoteState: (snapshot) => ipcRenderer.invoke('remote:publishState', snapshot),
+
+  // Local Opt-in MCP Server (Phase 7)
+  getMcpStatus: () => ipcRenderer.invoke('mcp:status'),
+  setMcpEnabled: (enabled, port) => ipcRenderer.invoke('mcp:setEnabled', { enabled, port }),
+  rotateMcpToken: () => ipcRenderer.invoke('mcp:rotateToken'),
+  revealMcpToken: () => ipcRenderer.invoke('mcp:revealToken'),
+
   onLiveStateUpdated: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, state: LiveState) => callback(state);
     ipcRenderer.on('live:state-updated', listener);
@@ -135,6 +160,27 @@ const api: ChurchDeskApi = {
     const listener = (_event: Electron.IpcRendererEvent, status: StreamServerStatus) => callback(status);
     ipcRenderer.on('stream:status-changed', listener);
     return () => ipcRenderer.removeListener('stream:status-changed', listener);
+  },
+  onRemoteStatusChanged: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, status: RemoteServerStatus) => callback(status);
+    ipcRenderer.on('remote:status-changed', listener);
+    return () => ipcRenderer.removeListener('remote:status-changed', listener);
+  },
+  onRemoteCommand: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, cmd: RemoteCommand) => callback(cmd);
+    ipcRenderer.on('remote:command', listener);
+    return () => ipcRenderer.removeListener('remote:command', listener);
+  },
+  onMcpStatusChanged: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, status: McpServerStatus) => callback(status);
+    ipcRenderer.on('mcp:status-changed', listener);
+    return () => ipcRenderer.removeListener('mcp:status-changed', listener);
+  },
+  onLibraryMutated: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, kind: 'songs' | 'playlists' | 'presentations') =>
+      callback(kind);
+    ipcRenderer.on('library:mutated', listener);
+    return () => ipcRenderer.removeListener('library:mutated', listener);
   },
   onMediaEnded: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, payload: { itemId: string; revision: number }) =>

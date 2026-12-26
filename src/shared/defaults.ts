@@ -5,6 +5,9 @@ import {
   createDefaultStreamServerSettings,
   DEFAULT_STREAM_PORT,
 } from './lowerThirds';
+import { createDefaultMcpSettings, DEFAULT_MCP_PORT } from './mcp';
+import { DEFAULT_REMOTE_PORT } from './remote';
+import { createDefaultShortcutMap } from './shortcuts';
 import {
   DEFAULT_LYRIC_TRANSITION,
   DEFAULT_MEDIA_TRANSITION,
@@ -12,11 +15,11 @@ import {
 } from './transitions';
 import type { AppSettings, LanguagePack, OutputConfig, SongGroup } from './types';
 
-export const APP_VERSION = '0.6.0';
+export const APP_VERSION = '0.7.0';
 export const SCHEMA_VERSION = 1;
 export const MAX_BACKUPS_DEFAULT = 10;
 export const DEFAULT_IPAD_PORT = 41700;
-export { DEFAULT_STREAM_PORT };
+export { DEFAULT_MCP_PORT, DEFAULT_REMOTE_PORT, DEFAULT_STREAM_PORT };
 
 export const SECTION_TYPES = [
   'verse',
@@ -153,6 +156,10 @@ export function createDefaultSettings(libraryPath: string): AppSettings {
     speakerCards: createDefaultSpeakerCards(),
     streamServer: createDefaultStreamServerSettings(),
     audio: createDefaultAudioRoutingSettings(),
+    remoteServerPort: DEFAULT_REMOTE_PORT,
+    remotePinHash: null,
+    mcp: createDefaultMcpSettings(),
+    shortcuts: createDefaultShortcutMap(),
   };
 }
 

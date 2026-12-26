@@ -75,6 +75,16 @@ export interface SongSlide {
   lyricsByLang: Record<string, string>;
   /** Optional Scripture reference caption (e.g. "John 3:16 (KJV Sample)") */
   reference?: string;
+  /** Phase 7: Optional presentation slide metadata when presenting a PresentationDeck */
+  presentationMeta?: {
+    deckId: string;
+    deckTitle: string;
+    slideTitle: string;
+    backgroundColor?: string;
+    textColor?: string;
+    backgroundMediaUrl?: string | null;
+    showOnStream?: boolean;
+  };
 }
 
 export interface SongGroup {
@@ -171,6 +181,14 @@ export interface AppSettings {
   streamServer?: import('./lowerThirds').StreamServerSettings;
   /** Phase 6: Audio routing, channel count, delay, master level, and playback preferences */
   audio?: import('./audio').AudioRoutingSettings;
+  /** Phase 7: Local Wi-Fi Phone Remote server port (separate from read-only iPad view) */
+  remoteServerPort?: number;
+  /** Phase 7: scrypt hash (`salt:hash`) of the Phone Remote PIN — NEVER plaintext, stripped from renderer */
+  remotePinHash?: string | null;
+  /** Phase 7: Local opt-in MCP server config (off by default, token stripped from renderer) */
+  mcp?: import('./mcp').McpSettings;
+  /** Phase 7: Customizable keyboard shortcut map */
+  shortcuts?: import('./shortcuts').KeyboardShortcutMap;
 }
 
 export interface IpadInterfaceInfo {
@@ -323,6 +341,7 @@ export interface LibrarySnapshot {
   mediaLibrary?: import('./media').MediaLibraryData;
   stageStudio?: import('./looksActions').StageStudioState;
   audioLibrary?: import('./audio').AudioLibraryData;
+  presentations?: import('./presentations').PresentationDeck[];
 }
 
 export interface ZipImportReport {
@@ -333,6 +352,7 @@ export interface ZipImportReport {
   mediaCatalogRestored?: boolean;
   stageStudioRestored?: boolean;
   audioCatalogRestored?: boolean;
+  presentationsImported?: number;
   settingsRestored: boolean;
   safetyBackupFile: string | null;
   warnings: string[];

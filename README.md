@@ -77,6 +77,7 @@ Inside your chosen library folder (by default `Documents/ChurchDesk Library`):
 | `audio/` | Your imported background music and audio files (`.mp3`, `.wav`, `.m4a`, `.aac`, `.ogg`, `.flac`), served via `cdaudio://`. |
 | `audio-library.json` | Metadata for your audio tracks (trim in/out, per-track volume, duration) and audio playlists. |
 | `templates.json` | Custom slide templates you create or duplicate alongside the 5 built-in templates. |
+| `presentations.json` | Presentation slide decks created natively or imported from `.pptx`, `.odp`, or `.pdf`. |
 | `stage-studio.json` | Your Phase 5 studio setup: Stage Display settings, Agenda & General timers, Messages, custom `{{Variables}}`, Props, Audience Looks (A–D), and Actions. |
 | `settings.json` | Display output assignments, language packs, song section groups, transition defaults, iPad server port, hashed iPad PIN, Lower Third styling, Speaker Cards, Stream Server config, and Audio routing settings. |
 | `backups/` | Rolling automatic timestamped `.zip` backups (plus manual backups you create). |

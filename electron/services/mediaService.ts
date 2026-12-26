@@ -633,6 +633,67 @@ export class MediaService {
     return item;
   }
 
+  /**
+   * Imports an in-memory rendered media buffer (e.g. a seamless .webm loop from Video Studio).
+   * Runs the exact same extension, size, magic-byte sniffing, and atomic write guards as disk imports.
+   */
+  importBuffer(originalFilename: string, rawBytes: Uint8Array): MediaItem {
+    this.ensureDirs();
+    const baseName = path.basename(originalFilename);
+    const ext = path.extname(baseName).toLowerCase();
+    if (!isAllowedMediaExtension(ext)) {
+      throw new Error(`Unsupported media file type "${ext || 'unknown'}".`);
+    }
+    if (rawBytes.byteLength <= 0) {
+      throw new Error('Rendered media file is empty.');
+    }
+    if (rawBytes.byteLength > MAX_MEDIA_FILE_BYTES) {
+      throw new Error('Media file exceeds the 250 MB safety limit.');
+    }
+    const format = sniffMediaFormat(rawBytes.subarray(0, Math.min(256, rawBytes.byteLength)), ext);
+    const id = `med-${crypto.randomBytes(6).toString('hex')}`;
+    const storedFilename = `${id}${ext}`;
+    const destPath = resolveInsideRoot(this.getMediaDir(), storedFilename);
+    const tempPath = `${destPath}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tempPath, rawBytes);
+    try {
+      fs.renameSync(tempPath, destPath);
+    } catch (err) {
+      try {
+        if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
+      } catch {
+        // Ignore cleanup error
+      }
+      throw err;
+    }
+
+    const now = new Date().toISOString();
+    const displayName = path.basename(baseName, ext).trim().slice(0, 120) || 'Generated Loop';
+    const item: MediaItem = {
+      id,
+      name: displayName,
+      kind: format.kind,
+      filename: storedFilename,
+      mimeType: format.mimeType,
+      sizeBytes: rawBytes.byteLength,
+      scaling: 'cover',
+      playback: format.kind === 'video' ? 'loop' : 'stop',
+      volume: 0,
+      muted: true,
+      playbackRate: 1,
+      trimStartSec: 0,
+      trimEndSec: null,
+      cues: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const catalog = this.readCatalogRaw();
+    catalog.items.push(item);
+    this.writeCatalogRaw(catalog);
+    return item;
+  }
+
   updateMediaItem(itemId: string, patch: unknown): MediaItem {
     const catalog = this.readCatalogRaw();
     const idx = catalog.items.findIndex((item) => item.id === itemId);

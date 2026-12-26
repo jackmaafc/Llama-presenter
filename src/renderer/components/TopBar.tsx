@@ -3,11 +3,13 @@ import {
   BookOpen,
   ChevronDown,
   FilePlus2,
+  Film,
   Layers,
   LayoutTemplate,
   MessageSquare,
   Monitor,
   Music2,
+  Presentation,
   Radio,
   Settings,
   Smartphone,
@@ -17,7 +19,7 @@ import {
 import type { AudienceLook, LookSlots } from '@shared/looksActions';
 import { Logo } from './Logo';
 
-export type WorkspaceMode = 'show' | 'scripture' | 'messages' | 'stage' | 'broadcast';
+export type WorkspaceMode = 'show' | 'scripture' | 'presentations' | 'messages' | 'stage' | 'broadcast';
 
 interface TopBarProps {
   workspace: WorkspaceMode;
@@ -25,6 +27,8 @@ interface TopBarProps {
   hasLiveSlide: boolean;
   ipadServerRunning: boolean;
   ipadConnectedClients: number;
+  remoteServerRunning: boolean;
+  remoteConnectedClients: number;
   streamServerRunning: boolean;
   streamConnectedClients: number;
   looks: AudienceLook[];
@@ -37,7 +41,9 @@ interface TopBarProps {
   onNewSong: () => void;
   onQuickImport: () => void;
   onOpenTemplates: () => void;
+  onOpenVideoStudio: () => void;
   onOpenIpadChords: () => void;
+  onOpenRemote: () => void;
   onOpenDisplay: () => void;
   onOpenSettings: () => void;
 }
@@ -50,6 +56,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   hasLiveSlide,
   ipadServerRunning,
   ipadConnectedClients,
+  remoteServerRunning,
+  remoteConnectedClients,
   streamServerRunning,
   streamConnectedClients,
   looks,
@@ -62,7 +70,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   onNewSong,
   onQuickImport,
   onOpenTemplates,
+  onOpenVideoStudio,
   onOpenIpadChords,
+  onOpenRemote,
   onOpenDisplay,
   onOpenSettings,
 }) => {
@@ -88,7 +98,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         <div className="brand">
           <Logo size={26} />
           <span className="brand-name">ChurchDesk</span>
-          <span className="brand-badge">Phase 6</span>
+          <span className="brand-badge">Phase 7</span>
         </div>
 
         <button
@@ -109,6 +119,16 @@ export const TopBar: React.FC<TopBarProps> = ({
         >
           <BookOpen size={14} />
           <span>Scripture</span>
+        </button>
+
+        <button
+          type="button"
+          className={`nav-pill ${workspace === 'presentations' ? 'active' : ''}`}
+          onClick={() => onSelectWorkspace('presentations')}
+          title="Presentation decks, templates, looping slides, and .pptx/.odp/.pdf import"
+        >
+          <Presentation size={14} />
+          <span>Decks</span>
         </button>
 
         <button
@@ -264,6 +284,16 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         <button
           type="button"
+          className="nav-pill"
+          onClick={onOpenVideoStudio}
+          title="Create original seamless looping background videos locally"
+        >
+          <Film size={14} />
+          <span>Studio</span>
+        </button>
+
+        <button
+          type="button"
           className="btn-secondary"
           onClick={onOpenIpadChords}
           title="Share read-only live chord charts with iPads over local Wi-Fi or export offline songbooks"
@@ -272,6 +302,19 @@ export const TopBar: React.FC<TopBarProps> = ({
           <Smartphone size={14} />
           <span>
             iPad{ipadServerRunning && ipadConnectedClients > 0 ? ` (${ipadConnectedClients})` : ''}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className="btn-secondary"
+          onClick={onOpenRemote}
+          title="Open PIN-protected operator Phone Remote over local Wi-Fi"
+        >
+          {remoteServerRunning && <span className="dot green" />}
+          <Smartphone size={14} />
+          <span>
+            Remote{remoteServerRunning && remoteConnectedClients > 0 ? ` (${remoteConnectedClients})` : ''}
           </span>
         </button>
 

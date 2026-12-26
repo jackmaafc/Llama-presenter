@@ -4,6 +4,7 @@ import {
   ArrowUp,
   BookOpen,
   ExternalLink,
+  FileUp,
   ListMusic,
   Pencil,
   Plus,
@@ -29,6 +30,7 @@ interface LibrarySidebarProps {
   onAddSongToPlaylist: (songId: string) => void;
   onNewSong: () => void;
   onQuickImport: () => void;
+  onImportProPresenter?: () => void;
   onSelectPlaylist: (playlistId: string | null) => void;
   onManagePlaylists: () => void;
   onSelectPlaylistItem: (playlistId: string, item: PlaylistItem) => void;
@@ -51,6 +53,7 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
   onAddSongToPlaylist,
   onNewSong,
   onQuickImport,
+  onImportProPresenter,
   onSelectPlaylist,
   onManagePlaylists,
   onSelectPlaylistItem,
@@ -79,6 +82,17 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
             >
               <Sparkles size={14} />
             </button>
+            {onImportProPresenter && (
+              <button
+                type="button"
+                className="btn-icon"
+                onClick={onImportProPresenter}
+                title="Import ProPresenter (.pro / .pro6 / .proBundle)"
+                aria-label="Import ProPresenter file"
+              >
+                <FileUp size={14} />
+              </button>
+            )}
             <button
               type="button"
               className="btn-icon"

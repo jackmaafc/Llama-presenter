@@ -4,14 +4,16 @@ import fs from 'fs';
 import path from 'path';
 import { pathToFileURL } from 'url';
 import { ALLOWED_AUDIO_EXTENSIONS, type AudioTrack } from '../src/shared/audio';
-import { APP_VERSION, DEFAULT_IPAD_PORT, DEFAULT_STREAM_PORT } from '../src/shared/defaults';
+import { APP_VERSION, DEFAULT_IPAD_PORT, DEFAULT_MCP_PORT, DEFAULT_REMOTE_PORT, DEFAULT_STREAM_PORT } from '../src/shared/defaults';
 import {
   buildStreamLivePayload,
   createDefaultStreamServerSettings,
   type ActiveSpeakerCardState,
   type StreamServerSettings,
 } from '../src/shared/lowerThirds';
+import { createDefaultMcpSettings } from '../src/shared/mcp';
 import { ALLOWED_MEDIA_EXTENSIONS, isSafeMediaFilename, type MediaItem } from '../src/shared/media';
+import type { RemoteLiveSnapshot } from '../src/shared/remote';
 import { buildWebLyricsSearchUrl } from '../src/shared/searchIndex';
 import type {
   AppSettings,
@@ -39,9 +41,11 @@ import {
   validateExportScope,
   validateIdString,
   validateLiveStateInput,
+  validateMediaBufferImport,
   validateMediaPlaylistName,
   validatePlaylistInput,
   validatePort,
+  validatePresentationInput,
   validateQueryString,
   validateSettingsPatch,
   validateSongInput,
@@ -49,9 +53,13 @@ import {
   validateTemplateInput,
 } from './services/ipcValidation';
 import { LibraryService } from './services/libraryService';
+import { McpServer } from './services/mcpServer';
 import { serveCdmediaResponse } from './services/mediaService';
 import { detectNdiRuntime } from './services/ndiService';
 import { generateRandomPin, hashPin, validatePinFormat } from './services/pinAuth';
+import { importPresentationFile, previewProPresenterFile } from './services/presentationImporter';
+import { RemoteServer } from './services/remoteServer';
+import { detectExternalTools } from './services/runtimeDetector';
 import { assertSafeFilename, validateExternalHttpsUrl } from './services/security';
 import { StreamServer } from './services/streamServer';
 
@@ -84,25 +92,38 @@ let libraryService: LibraryService | null = null;
 let displayService: DisplayService | null = null;
 let ipadServer: IpadServer | null = null;
 let streamServer: StreamServer | null = null;
+let remoteServer: RemoteServer | null = null;
+let mcpServer: McpServer | null = null;
 let currentActiveSpeakerCard: ActiveSpeakerCardState | null = null;
 let lastForwardedMediaEndedKey = '';
 /** Tracks absolute file paths explicitly picked by the user via the Bible open dialog. */
 const approvedBibleImportPaths = new Set<string>();
 
-/** Removes secrets (scrypt PIN hash & OBS stream token) before sending settings to any renderer/projector window. */
+/** Removes secrets (scrypt PIN hashes, OBS stream token, MCP token) before sending settings to any renderer/projector window. */
 function sanitizeSettingsForRenderer(settings: AppSettings): AppSettings {
-  const { ipadPinHash: _omittedPin, streamServer: streamCfg, ...safe } = settings;
-  if (!streamCfg) {
-    return safe;
-  }
-  const { streamToken: _omittedToken, ...safeStream } = streamCfg;
-  return {
-    ...safe,
-    streamServer: {
+  const {
+    ipadPinHash: _omittedPin,
+    remotePinHash: _omittedRemotePin,
+    streamServer: streamCfg,
+    mcp: mcpCfg,
+    ...safe
+  } = settings;
+  const result: AppSettings = { ...safe };
+  if (streamCfg) {
+    const { streamToken: _omittedToken, ...safeStream } = streamCfg;
+    result.streamServer = {
       ...safeStream,
       streamToken: '',
-    },
-  };
+    };
+  }
+  if (mcpCfg) {
+    result.mcp = {
+      enabled: mcpCfg.enabled,
+      port: mcpCfg.port,
+      token: '',
+    };
+  }
+  return result;
 }
 
 function publishCurrentStreamPayload(
@@ -1142,6 +1163,154 @@ function registerIpcHandlers(): void {
   );
 
   ipcMain.handle('ndi:status', () => wrapIpc(() => detectNdiRuntime()));
+
+  // Presentations & Importers (Phase 7)
+  ipcMain.handle('presentation:list', () => wrapIpc(() => libraryService!.listPresentations()));
+
+  ipcMain.handle('presentation:save', (_event, deckInput: unknown) =>
+    wrapIpc(() => {
+      const validated = validatePresentationInput(deckInput);
+      return libraryService!.savePresentation(validated);
+    }),
+  );
+
+  ipcMain.handle('presentation:delete', (_event, deckId: unknown) =>
+    wrapIpc(() => libraryService!.deletePresentation(validateIdString(deckId, 'presentation ID'))),
+  );
+
+  ipcMain.handle('presentation:importDialog', () =>
+    wrapIpc(async () => {
+      if (!mainWindow) return null;
+      const result = await dialog.showOpenDialog(mainWindow, {
+        title: 'Import Presentation (.pptx, .odp, .pdf)',
+        properties: ['openFile'],
+        filters: [{ name: 'Presentations', extensions: ['pptx', 'odp', 'pdf'] }],
+      });
+      if (result.canceled || result.filePaths.length === 0) return null;
+      const imported = await importPresentationFile(result.filePaths[0]);
+      const saved = libraryService!.savePresentation(imported.deck);
+      return { deck: saved, warnings: imported.warnings };
+    }),
+  );
+
+  ipcMain.handle('propresenter:previewDialog', () =>
+    wrapIpc(async () => {
+      if (!mainWindow) return null;
+      const result = await dialog.showOpenDialog(mainWindow, {
+        title: 'Import ProPresenter Song (.pro, .pro6, .proBundle)',
+        properties: ['openFile'],
+        filters: [{ name: 'ProPresenter Files', extensions: ['pro', 'pro6', 'proBundle', 'xml', 'json'] }],
+      });
+      if (result.canceled || result.filePaths.length === 0) return null;
+      return previewProPresenterFile(result.filePaths[0]);
+    }),
+  );
+
+  ipcMain.handle('tools:status', () => wrapIpc(() => detectExternalTools()));
+
+  ipcMain.handle('media:importBuffer', (_event, payload: unknown) =>
+    wrapIpc(() => {
+      const { filename, bytes } = validateMediaBufferImport(payload);
+      return libraryService!.getMediaService().importBuffer(filename, bytes);
+    }),
+  );
+
+  // Phone Remote Control (Phase 7 — completely separate PIN & session from read-only iPad view)
+  ipcMain.handle('remote:status', () => wrapIpc(() => remoteServer!.getStatus()));
+
+  ipcMain.handle('remote:start', (_event, rawOptions: unknown) =>
+    wrapIpc(async () => {
+      const opts = typeof rawOptions === 'object' && rawOptions !== null ? (rawOptions as Record<string, unknown>) : {};
+      const host = validateBindHost(opts.host, '0.0.0.0');
+      const currentSettings = libraryService!.getSettings();
+      const port = validatePort(opts.port, currentSettings.remoteServerPort || DEFAULT_REMOTE_PORT);
+      if (port !== currentSettings.remoteServerPort) {
+        libraryService!.saveSettings({ ...currentSettings, remoteServerPort: port });
+      }
+      return remoteServer!.start({ host, port });
+    }),
+  );
+
+  ipcMain.handle('remote:stop', () => wrapIpc(() => remoteServer!.stop()));
+
+  ipcMain.handle('remote:setPin', (_event, rawOptions: unknown) =>
+    wrapIpc(() => {
+      const opts = typeof rawOptions === 'object' && rawOptions !== null ? (rawOptions as Record<string, unknown>) : {};
+      const generate = opts.generateRandom === true;
+      const pinValue = generate ? generateRandomPin(6) : validatePinFormat(String(opts.pin ?? '').trim());
+      const pinHash = hashPin(pinValue);
+      const currentSettings = libraryService!.getSettings();
+      libraryService!.saveSettings({ ...currentSettings, remotePinHash: pinHash });
+      remoteServer!.revokeAllSessions();
+      return generate ? { hasPin: true, generatedPin: pinValue } : { hasPin: true };
+    }),
+  );
+
+  ipcMain.handle('remote:clearPin', () =>
+    wrapIpc(() => {
+      const currentSettings = libraryService!.getSettings();
+      libraryService!.saveSettings({ ...currentSettings, remotePinHash: null });
+      remoteServer!.revokeAllSessions();
+      return { hasPin: false };
+    }),
+  );
+
+  ipcMain.handle('remote:publishState', (_event, snapshot: unknown) =>
+    wrapIpc(() => {
+      if (typeof snapshot === 'object' && snapshot !== null && !Array.isArray(snapshot)) {
+        remoteServer?.broadcastState(snapshot as RemoteLiveSnapshot);
+      }
+    }),
+  );
+
+  // Local Opt-in MCP Server (Phase 7 — loopback 127.0.0.1 only, off by default)
+  ipcMain.handle('mcp:status', () => wrapIpc(() => mcpServer!.getStatus()));
+
+  ipcMain.handle('mcp:setEnabled', (_event, rawPayload: unknown) =>
+    wrapIpc(async () => {
+      const p = typeof rawPayload === 'object' && rawPayload !== null ? (rawPayload as Record<string, unknown>) : {};
+      const enabled = p.enabled === true;
+      const cur = libraryService!.getSettings();
+      const curMcp = cur.mcp ?? createDefaultMcpSettings();
+      const port = validatePort(p.port, curMcp.port || DEFAULT_MCP_PORT);
+      const token = curMcp.token && curMcp.token.length >= 16 ? curMcp.token : crypto.randomBytes(24).toString('base64url');
+      libraryService!.saveSettings({
+        ...cur,
+        mcp: { enabled, port, token },
+      });
+      if (enabled) {
+        return mcpServer!.start(port);
+      }
+      return mcpServer!.stop();
+    }),
+  );
+
+  ipcMain.handle('mcp:rotateToken', () =>
+    wrapIpc(() => {
+      const cur = libraryService!.getSettings();
+      const curMcp = cur.mcp ?? createDefaultMcpSettings();
+      const nextToken = crypto.randomBytes(24).toString('base64url');
+      libraryService!.saveSettings({
+        ...cur,
+        mcp: { ...curMcp, token: nextToken },
+      });
+      return { status: mcpServer!.getStatus(), token: nextToken };
+    }),
+  );
+
+  ipcMain.handle('mcp:revealToken', () =>
+    wrapIpc(() => {
+      const cur = libraryService!.getSettings();
+      const token = cur.mcp?.token || '';
+      if (!token || token.length < 16) {
+        const nextToken = crypto.randomBytes(24).toString('base64url');
+        const curMcp = cur.mcp ?? createDefaultMcpSettings();
+        libraryService!.saveSettings({ ...cur, mcp: { ...curMcp, token: nextToken } });
+        return nextToken;
+      }
+      return token;
+    }),
+  );
 }
 
 const gotLock = app.requestSingleInstanceLock();
@@ -1231,6 +1400,55 @@ if (!gotLock) {
       }
     }
 
+    remoteServer = new RemoteServer({
+      webRootDir: getIpadWebDir(),
+      getPinHash: () => libraryService!.getSettings().remotePinHash,
+      onCommand: (cmd) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('remote:command', cmd);
+        }
+      },
+      onStatusChanged: (status) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('remote:status-changed', status);
+        }
+      },
+    });
+
+    mcpServer = new McpServer({
+      listSongs: () => libraryService!.getSongSummaries(),
+      getSong: (songId) => libraryService!.getSong(songId),
+      saveSong: (song, isNew) => libraryService!.saveSong(song, { isNew }),
+      listPlaylists: () => libraryService!.listPlaylists(),
+      savePlaylist: (playlist) => libraryService!.savePlaylist(playlist),
+      listPresentations: () => libraryService!.listPresentations(),
+      savePresentation: (deck) => libraryService!.savePresentation(deck),
+      listTemplates: () =>
+        libraryService!.listTemplates().map((t) => ({ id: t.id, name: t.name })),
+      listMedia: () =>
+        libraryService!.getMediaService().getLibrary().items.map((i) => ({ id: i.id, name: i.name, kind: i.kind })),
+      listLooks: () =>
+        libraryService!.getStageStudio().looks.map((l) => ({ id: l.id, name: l.name })),
+      getToken: () => libraryService!.getSettings().mcp?.token || '',
+      onStatusChanged: (status) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('mcp:status-changed', status);
+        }
+      },
+      onLibraryMutated: (kind) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('library:mutated', kind);
+        }
+      },
+    });
+    if (snapshot.settings.mcp?.enabled) {
+      try {
+        await mcpServer.start(snapshot.settings.mcp.port || DEFAULT_MCP_PORT);
+      } catch {
+        // Stay usable if loopback port is busy
+      }
+    }
+
     const notifyDisplays = () => {
       if (mainWindow && !mainWindow.isDestroyed() && displayService) {
         mainWindow.webContents.send('display:changed', displayService.getDisplays());
@@ -1253,11 +1471,15 @@ if (!gotLock) {
   app.on('before-quit', () => {
     void ipadServer?.stop();
     void streamServer?.stop();
+    void remoteServer?.stop();
+    void mcpServer?.stop();
   });
 
   app.on('will-quit', () => {
     void ipadServer?.stop();
     void streamServer?.stop();
+    void remoteServer?.stop();
+    void mcpServer?.stop();
   });
 
   app.on('window-all-closed', () => {

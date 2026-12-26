@@ -4,6 +4,27 @@ All notable releases of **ChurchDesk** are documented in this file.
 
 ---
 
+## [v0.7.0] — Phase 7: Presentations, Importers, Phone Remote, Local MCP Server, Video Studio & Shortcuts
+
+### Added
+- **Presentations Workspace (`Decks` tab & `presentations.json`):**
+  - Built-in presentation templates (*Sunday Welcome Pack*, *Sermon Outline*, *Tithes & Offering*, *Blank Deck*), slide grid with live click-to-present, slide add/duplicate/delete/reorder, private speaker notes, BG/text colors, **Loop slides**, and whole-deck + per-slide **Show on stream** toggles.
+  - Safe local importers for PowerPoint (`.pptx`), OpenDocument (`.odp`), and PDF (`.pdf` metadata/page stubs via `pdf-lib`) with zip-slip/size/XML guards and read-only LibreOffice detection.
+- **ProPresenter Song Importer (`LibrarySidebar` upload button & `ProPresenterImportModal`):**
+  - Imports `.pro6` XML (including base64 RTF decoding), JSON `.pro`, `.proBundle` ZIP archives, and best-effort embedded RTF extraction for binary `.pro` files. Automatically deduplicates repeated lyric slides and previews extracted sections before saving.
+- **PIN-Protected Phone Remote Control (`Remote` button, `RemoteServer` & `electron/web/remote.*`):**
+  - Separate local Wi-Fi operator control server (default port `41702`) with its own hashed PIN (`remotePinHash`), rate limiter (`HTTP 429`), `HttpOnly; SameSite=Strict` session cookie (`cd_remote_session`), cross-origin `Origin` checks, QR code, and mobile touch UI (Prev/Next slide, Jump to Slide, Blank Audience/Stream/Stage, Clear Lyrics/All, Looks A–D, Stage Timer controls, quick Stage Message, and Playlist switcher).
+- **Local Opt-In MCP Server for AI Agents (`Settings → Agents (MCP)` & `McpServer`):**
+  - Off by default, bound strictly to `127.0.0.1` (default port `41703`), blocks browser `Origin` headers, requires rotatable bearer token (`timingSafeEqual`), implements JSON-RPC 2.0 MCP (`initialize`, `ping`, `tools/list`, `tools/call`), exposes content-only tools (songs, playlists, presentations, templates, media, looks), logs recent tool activity, and provides copy-paste setup snippets for Claude Code, Codex CLI, and Gemini CLI. Live-control tools are never exposed over MCP.
+- **Background Video Maker (`Studio` button, `MediaTray → Make Video…` & `VideoStudioModal`):**
+  - 12 original procedural Canvas 2D seamless-loop looks (*Dawn Rays*, *Soft Bokeh*, *Slow Clouds*, *Golden Dust*, *Deep Ocean*, *Prism Drift*, *Starfield*, *Aurora Veil*, *Warm Ember*, *Stained Light*, *Minimal Breathing*, *Geometric Mesh*), 6 colourway presets + custom hex stops, loop length, speed cycles, resolution/quality presets, local `.webm` export via `MediaRecorder` saved through magic-byte-validated `MediaService.importBuffer()`, and read-only FFmpeg detection.
+- **Custom Keyboard Shortcuts (`Settings → Shortcuts`):**
+  - Editable keybindings for live controls, output blanking, Looks A–D, search focus, and workspaces with real-time conflict detection and Reset Defaults.
+- **Backup & Secret Security:**
+  - Included `presentations.json` in rolling backups and ZIP export/import while stripping `ipadPinHash`, `remotePinHash`, `streamToken`, and `mcp.token` (and forcing `mcp.enabled: false`) on external portable ZIP exports.
+
+---
+
 ## [v0.6.0] — Phase 6: Broadcast Lower Thirds, OBS Browser Source, NDI Readiness, Music Player & Audio Routing
 
 ### Added

@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>ChurchDesk Phone Remote</title>
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="stylesheet" href="/remote.css" />
+  </head>
+  <body>
+    <main id="app" class="app">
+      <section id="login-view" class="panel login-panel">
+        <div class="brand">ChurchDesk Remote</div>
+        <p class="subtitle">Operator control remote (separate from read-only iPad chords)</p>
+        <form id="login-form" class="login-form">
+          <input
+            id="pin-input"
+            type="password"
+            inputmode="numeric"
+            autocomplete="one-time-code"
+            maxlength="8"
+            placeholder="Enter Remote PIN"
+            required
+          />
+          <button type="submit" class="btn btn-accent">Unlock Remote</button>
+        </form>
+        <p id="login-error" class="error hidden"></p>
+      </section>
+
+      <section id="control-view" class="control-view hidden">
+        <header class="topbar">
+          <div>
+            <div id="song-title" class="song-title">Ready</div>
+            <div id="conn-status" class="conn-status">Connected</div>
+          </div>
+          <button id="logout-btn" type="button" class="btn btn-ghost">Lock</button>
+        </header>
+
+        <section class="panel now-card">
+          <div id="slide-meta" class="meta-label">No slide live</div>
+          <div id="slide-text" class="current-text">Tap Next or pick a slide below</div>
+          <div id="next-text" class="next-text"></div>
+        </section>
+
+        <div class="transport-row">
+          <button id="prev-btn" type="button" class="btn btn-big">◀ Prev</button>
+          <button id="next-btn" type="button" class="btn btn-big btn-accent">Next ▶</button>
+        </div>
+
+        <div class="row-3">
+          <button id="blank-audience" type="button" class="btn">Audience</button>
+          <button id="blank-stream" type="button" class="btn">Stream</button>
+          <button id="blank-stage" type="button" class="btn">Stage</button>
+        </div>
+
+        <div class="row-2">
+          <button id="clear-lyrics-btn" type="button" class="btn">Clear Lyrics</button>
+          <button id="clear-all-btn" type="button" class="btn btn-danger">Clear All</button>
+        </div>
+
+        <section class="panel">
+          <div class="section-head">Looks A–D</div>
+          <div id="looks-row" class="row-4"></div>
+        </section>
+
+        <section class="panel">
+          <div class="section-head">
+            <span id="timer-label">Stage Timer</span>
+            <span id="timer-value" class="timer-value">00:00</span>
+          </div>
+          <div class="row-4">
+            <button id="timer-minus" type="button" class="btn">-1m</button>
+            <button id="timer-toggle" type="button" class="btn btn-accent">Start</button>
+            <button id="timer-plus" type="button" class="btn">+1m</button>
+            <button id="timer-reset" type="button" class="btn">Reset</button>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="section-head">Stage Message</div>
+          <form id="stage-msg-form" class="msg-row">
+            <input id="stage-msg-input" type="text" maxlength="300" placeholder="Send private message to stage…" />
+            <button type="submit" class="btn btn-accent">Send</button>
+            <button id="stage-msg-clear" type="button" class="btn">Clear</button>
+          </form>
+        </section>
+
+        <section class="panel">
+          <div class="section-head">Slides</div>
+          <div id="slides-grid" class="slides-grid"></div>
+        </section>
+
+        <section class="panel">
+          <div id="playlist-title" class="section-head">Playlist</div>
+          <div id="playlist-list" class="playlist-list"></div>
+        </section>
+      </section>
+    </main>
+    <script src="/remote.js"></script>
+  </body>
+</html>

@@ -72,6 +72,20 @@ import {
   type TransitionFavorite,
   type TransitionSettings,
 } from '@shared/transitions';
+import { DEFAULT_MCP_PORT, type McpServerStatus } from '@shared/mcp';
+import {
+  getNextPresentationSlideIndex,
+  shouldShowPresentationSlideOnStream,
+  type ExternalToolsStatus,
+  type PresentationDeck,
+} from '@shared/presentations';
+import {
+  DEFAULT_REMOTE_PORT,
+  type RemoteCommand,
+  type RemoteLiveSnapshot,
+  type RemoteServerStatus,
+} from '@shared/remote';
+import { createDefaultShortcutMap, matchesShortcut } from '@shared/shortcuts';
 import type {
   AppSettings,
   BackupEntry,
@@ -103,7 +117,10 @@ import { LooksModal } from './components/LooksModal';
 import { MediaInspectorModal } from './components/MediaInspectorModal';
 import { MediaTray } from './components/MediaTray';
 import { MessagesView } from './components/MessagesView';
+import { PhoneRemoteModal } from './components/PhoneRemoteModal';
 import { PlaylistModal } from './components/PlaylistModal';
+import { PresentationsView } from './components/PresentationsView';
+import { ProPresenterImportModal } from './components/ProPresenterImportModal';
 import { RightOutputRail } from './components/RightOutputRail';
 import { ScriptureView, type ScripturePassageBlock } from './components/ScriptureView';
 import { SettingsModal, type SettingsTab } from './components/SettingsModal';
@@ -113,6 +130,7 @@ import { StageView } from './components/StageView';
 import { TemplateEditorModal } from './components/TemplateEditorModal';
 import { TestPatternsModal } from './components/TestPatternsModal';
 import { TopBar, type WorkspaceMode } from './components/TopBar';
+import { VideoStudioModal } from './components/VideoStudioModal';
 import { getApi } from './utils/api';
 
 function createEmptySong(primaryLang = 'en'): Song {
@@ -181,6 +199,30 @@ const INITIAL_STREAM_STATUS: StreamServerStatus = {
   localReadOnlyNoToken: false,
   interfaces: [],
   lastError: null,
+};
+
+const INITIAL_REMOTE_STATUS: RemoteServerStatus = {
+  running: false,
+  host: '0.0.0.0',
+  port: DEFAULT_REMOTE_PORT,
+  url: null,
+  qrDataUrl: null,
+  connectedClients: 0,
+  hasPin: false,
+  interfaces: [],
+  lastError: null,
+};
+
+const INITIAL_MCP_STATUS: McpServerStatus = {
+  running: false,
+  enabled: false,
+  host: '127.0.0.1',
+  port: DEFAULT_MCP_PORT,
+  url: `http://127.0.0.1:${DEFAULT_MCP_PORT}/mcp`,
+  hasToken: false,
+  requestCount: 0,
+  lastError: null,
+  auditLog: [],
 };
 
 interface ToastState {
@@ -263,6 +305,16 @@ export const App: React.FC = () => {
   const activeSpeakerCardRef = useRef<ActiveSpeakerCardState | null>(activeSpeakerCard);
   activeSpeakerCardRef.current = activeSpeakerCard;
 
+  // Phase 7: Presentations, ProPresenter, Video Studio, Phone Remote, Local MCP, Custom Shortcuts
+  const [presentations, setPresentations] = useState<PresentationDeck[]>([]);
+  const [activePresentationId, setActivePresentationId] = useState<string | null>(null);
+  const [externalTools, setExternalTools] = useState<ExternalToolsStatus | null>(null);
+  const [remoteStatus, setRemoteStatus] = useState<RemoteServerStatus>(INITIAL_REMOTE_STATUS);
+  const [mcpStatus, setMcpStatus] = useState<McpServerStatus>(INITIAL_MCP_STATUS);
+  const [remoteModalOpen, setRemoteModalOpen] = useState(false);
+  const [videoStudioOpen, setVideoStudioOpen] = useState(false);
+  const [proPresenterOpen, setProPresenterOpen] = useState(false);
+
   // Modals
   const [songEditorState, setSongEditorState] = useState<{
     mode: 'new' | 'edit' | 'quick-import';
@@ -310,6 +362,7 @@ export const App: React.FC = () => {
     mediaLibrary?: MediaLibraryData;
     stageStudio?: StageStudioState;
     audioLibrary?: AudioLibraryData;
+    presentations?: PresentationDeck[];
   }) => {
     setSettings(snap.settings);
     setSongs(snap.songs);
@@ -329,6 +382,10 @@ export const App: React.FC = () => {
     }
     if (snap.audioLibrary) {
       setAudioLibrary(snap.audioLibrary);
+    }
+    if (Array.isArray(snap.presentations)) {
+      setPresentations(snap.presentations);
+      setActivePresentationId((prev) => prev || snap.presentations?.[0]?.id || null);
     }
     audioEngine.updateRouting(snap.settings.audio ?? createDefaultAudioRoutingSettings());
     if (Array.isArray(snap.bibles)) {
@@ -2548,6 +2605,405 @@ export const App: React.FC = () => {
     [handleSaveSettingsPatch, settings],
   );
 
+  // Phase 7 handlers
+  const handleSavePresentation = useCallback(
+    async (deck: PresentationDeck) => {
+      const res = await getApi().savePresentation(deck);
+      if (res.ok && res.data) {
+        const saved = res.data;
+        setPresentations((prev) => {
+          const exists = prev.some((d) => d.id === saved.id);
+          return exists ? prev.map((d) => (d.id === saved.id ? saved : d)) : [saved, ...prev];
+        });
+      } else {
+        showToast(res.error || 'Could not save presentation.', 'error');
+      }
+    },
+    [showToast],
+  );
+
+  const handleDeletePresentation = useCallback(
+    async (deckId: string) => {
+      const res = await getApi().deletePresentation(deckId);
+      if (res.ok && res.data) {
+        setPresentations(res.data);
+        setActivePresentationId((prev) => (prev === deckId ? res.data?.[0]?.id || null : prev));
+        if (liveStateRef.current.songId === `presentation:${deckId}`) {
+          handleClearLyrics();
+        }
+        showToast('Presentation deleted.', 'info');
+      } else {
+        showToast(res.error || 'Could not delete presentation.', 'error');
+      }
+    },
+    [handleClearLyrics, showToast],
+  );
+
+  const handleImportPresentation = useCallback(async () => {
+    const res = await getApi().importPresentationDialog();
+    if (!res.ok) {
+      showToast(res.error || 'Presentation import failed.', 'error');
+      return;
+    }
+    if (!res.data) return;
+    const saved = res.data.deck;
+    setPresentations((prev) => [saved, ...prev.filter((d) => d.id !== saved.id)]);
+    setActivePresentationId(saved.id);
+    setWorkspace('presentations');
+    showToast(`Imported "${saved.title}" (${saved.slides.length} slides).`, 'success');
+  }, [showToast]);
+
+  const handlePresentSlide = useCallback(
+    (deck: PresentationDeck, slideIndex: number) => {
+      const slide = deck.slides[slideIndex];
+      if (!slide) return;
+      const nextIdx = getNextPresentationSlideIndex(slideIndex, deck.slides.length, deck.loopSlides);
+      const nextSlideObj = nextIdx !== null ? deck.slides[nextIdx] : null;
+      const showStream = shouldShowPresentationSlideOnStream(deck, slide);
+      const liveSlide: SongSlide = {
+        slideKey: `pres:${deck.id}:${slideIndex}`,
+        index: slideIndex,
+        sectionId: slide.id,
+        type: 'verse',
+        label: slide.title || `Slide ${slideIndex + 1}`,
+        lyricsByLang: { en: slide.body || slide.title || '' },
+        presentationMeta: {
+          deckId: deck.id,
+          deckTitle: deck.title,
+          slideTitle: slide.title,
+          backgroundColor: slide.backgroundColor,
+          textColor: slide.textColor,
+          backgroundMediaUrl: slide.backgroundMediaUrl,
+          showOnStream: showStream,
+        },
+      };
+      const nextLiveSlide: SongSlide | null = nextSlideObj
+        ? {
+            slideKey: `pres:${deck.id}:${nextIdx}`,
+            index: nextIdx!,
+            sectionId: nextSlideObj.id,
+            type: 'verse',
+            label: nextSlideObj.title || `Slide ${nextIdx! + 1}`,
+            lyricsByLang: { en: nextSlideObj.body || nextSlideObj.title || '' },
+          }
+        : null;
+      void publishLive({
+        ...liveStateRef.current,
+        songId: `presentation:${deck.id}`,
+        songTitle: deck.title,
+        activeSlideIndex: slideIndex,
+        totalSlides: deck.slides.length,
+        slide: liveSlide,
+        nextSlide: nextLiveSlide,
+        cleared: false,
+        updatedAt: Date.now(),
+      });
+    },
+    [publishLive],
+  );
+
+  const handleImportProPresenterSongs = useCallback(
+    async (songsToAdd: Song[]) => {
+      let added = 0;
+      for (const s of songsToAdd) {
+        const res = await getApi().saveSong(s, true);
+        if (res.ok) added += 1;
+      }
+      const snap = await getApi().getSnapshot();
+      if (snap.ok && snap.data) applySnapshot(snap.data);
+      showToast(`Imported ${added} song(s) from ProPresenter.`, 'success');
+    },
+    [applySnapshot, showToast],
+  );
+
+  // Load Phase 7 runtime status & listen for Phone Remote / MCP events
+  useEffect(() => {
+    void getApi().getRemoteStatus().then((r) => r.ok && r.data && setRemoteStatus(r.data));
+    void getApi().getMcpStatus().then((r) => r.ok && r.data && setMcpStatus(r.data));
+    void getApi().getExternalToolsStatus().then((r) => r.ok && r.data && setExternalTools(r.data));
+
+    const unsubRemote = getApi().onRemoteStatusChanged((s) => setRemoteStatus(s));
+    const unsubMcp = getApi().onMcpStatusChanged((s) => setMcpStatus(s));
+    const unsubMut = getApi().onLibraryMutated(() => {
+      void getApi().getSnapshot().then((r) => r.ok && r.data && applySnapshot(r.data));
+    });
+    return () => {
+      unsubRemote();
+      unsubMcp();
+      unsubMut();
+    };
+  }, [applySnapshot]);
+
+  // Execute Phone Remote control commands
+  useEffect(() => {
+    const unsub = getApi().onRemoteCommand((cmd: RemoteCommand) => {
+      switch (cmd.type) {
+        case 'prev-slide':
+          handlePrevSlide();
+          break;
+        case 'next-slide':
+          handleNextSlide();
+          break;
+        case 'goto-slide': {
+          const cur = liveStateRef.current;
+          if (cur.songId?.startsWith('presentation:')) {
+            const deckId = cur.songId.slice('presentation:'.length);
+            const deck = presentations.find((d) => d.id === deckId);
+            if (deck) handlePresentSlide(deck, cmd.index);
+          } else if (selectedSong && slides[cmd.index]) {
+            handleSlideClick(slides[cmd.index]);
+          }
+          break;
+        }
+        case 'clear-lyrics':
+          handleClearLyrics();
+          break;
+        case 'clear-everything':
+          handleClearEverything();
+          break;
+        case 'toggle-blank': {
+          const targetOut = settings?.outputs.find(
+            (o) => o.category.toLowerCase() === cmd.target,
+          );
+          if (targetOut) handleToggleBlankOutput(targetOut.id);
+          break;
+        }
+        case 'recall-look':
+          handleRecallLookSlot(cmd.slotIndex);
+          break;
+        case 'timer-action': {
+          const curTimers = studioStateRef.current.stageTimers;
+          if (curTimers.length === 0) break;
+          const now = Date.now();
+          const idx = Math.max(0, curTimers.findIndex((t) => t.status === 'running'));
+          const next = curTimers.map((t, i) => {
+            if (i !== idx) return t;
+            if (cmd.action === 'start') {
+              return { ...t, status: 'running' as const, endTargetMs: now + t.remainingSec * 1000 };
+            }
+            if (cmd.action === 'pause') {
+              return { ...t, status: 'paused' as const, endTargetMs: null };
+            }
+            if (cmd.action === 'reset') {
+              return { ...t, status: 'stopped' as const, remainingSec: t.durationSec, endTargetMs: null };
+            }
+            if (cmd.action === 'minus-1m') {
+              const rem = Math.max(0, t.remainingSec - 60);
+              return { ...t, remainingSec: rem, endTargetMs: t.status === 'running' ? now + rem * 1000 : null };
+            }
+            const rem = t.remainingSec + 60;
+            return { ...t, remainingSec: rem, endTargetMs: t.status === 'running' ? now + rem * 1000 : null };
+          });
+          handleUpdateStageTimers(next);
+          break;
+        }
+        case 'stage-message': {
+          const curCfg = studioStateRef.current.stageConfig;
+          const nextCfg = {
+            ...curCfg,
+            quickMessage: {
+              ...curCfg.quickMessage,
+              text: cmd.clear ? '' : cmd.text,
+              visible: !cmd.clear && Boolean(cmd.text.trim()),
+            },
+          };
+          handleUpdateStageConfig(nextCfg);
+          break;
+        }
+        case 'select-playlist-item': {
+          const pl = playlists.find((p) => p.id === activePlaylistId) || playlists[0];
+          const item = pl?.items.find((it) => it.id === cmd.itemId);
+          if (pl && item) {
+            void handleSelectPlaylistItem(pl.id, item);
+          }
+          break;
+        }
+      }
+    });
+    return () => unsub();
+  }, [
+    activePlaylistId,
+    handleClearEverything,
+    handleClearLyrics,
+    handleNextSlide,
+    handlePresentSlide,
+    handlePrevSlide,
+    handleRecallLookSlot,
+    handleSelectPlaylistItem,
+    handleSlideClick,
+    handleToggleBlankOutput,
+    handleUpdateStageConfig,
+    handleUpdateStageTimers,
+    playlists,
+    presentations,
+    selectedSong,
+    settings,
+    slides,
+  ]);
+
+  // Publish live state snapshots to connected Phone Remotes
+  useEffect(() => {
+    if (!remoteStatus.running) return;
+    const pl = playlists.find((p) => p.id === activePlaylistId) || playlists[0] || null;
+    const primaryTimer =
+      studioState.stageTimers.find((t) => t.status === 'running') ||
+      studioState.stageTimers[0] ||
+      null;
+    const slideLabels =
+      liveState.songId?.startsWith('presentation:')
+        ? (() => {
+            const deckId = liveState.songId.slice('presentation:'.length);
+            const deck = presentations.find((d) => d.id === deckId);
+            return (deck?.slides || []).map((s, idx) => ({
+              index: idx,
+              label: s.title || `Slide ${idx + 1}`,
+              preview: s.body.split('\n')[0] || '',
+            }));
+          })()
+        : slides.map((s) => ({
+            index: s.index,
+            label: s.label,
+            preview: (s.lyricsByLang.en || Object.values(s.lyricsByLang)[0] || '').split('\n')[0] || '',
+          }));
+
+    const snap: RemoteLiveSnapshot = {
+      songId: liveState.songId,
+      songTitle: liveState.songTitle,
+      activeSlideIndex: liveState.activeSlideIndex,
+      totalSlides: liveState.totalSlides,
+      currentLabel: liveState.slide?.label || '',
+      currentText:
+        liveState.slide?.lyricsByLang?.en ||
+        (liveState.slide ? Object.values(liveState.slide.lyricsByLang)[0] || '' : ''),
+      nextText:
+        liveState.nextSlide?.lyricsByLang?.en ||
+        (liveState.nextSlide ? Object.values(liveState.nextSlide.lyricsByLang)[0] || '' : ''),
+      cleared: liveState.cleared,
+      outputs: (settings?.outputs || []).map((o) => ({
+        id: o.id,
+        name: o.name,
+        category: o.category,
+        blanked: o.blanked,
+      })),
+      timerLabel: primaryTimer?.name || 'Stage Timer',
+      timerRemainingSec: primaryTimer?.remainingSec || 0,
+      timerRunning: primaryTimer?.status === 'running',
+      activeLookId: studioState.activeLookId,
+      lookSlots: (['A', 'B', 'C', 'D'] as const).map((slot, idx) => {
+        const lid = studioState.lookSlots[idx] || null;
+        const look = lid ? studioState.looks.find((l) => l.id === lid) : null;
+        return { slot, lookId: lid, name: look?.name || slot };
+      }),
+      playlistName: pl?.name || 'Playlist',
+      playlistItems: (pl?.items || []).map((it) => ({
+        id: it.id,
+        songId: it.songId,
+        title: it.title,
+        active: it.id === activePlaylistItemId,
+      })),
+      slideLabels,
+      updatedAt: Date.now(),
+    };
+    void getApi().publishRemoteState(snap);
+  }, [
+    activePlaylistId,
+    activePlaylistItemId,
+    liveState,
+    playlists,
+    presentations,
+    remoteStatus.running,
+    settings,
+    slides,
+    studioState,
+  ]);
+
+  // Global custom keyboard shortcuts (Phase 7)
+  useEffect(() => {
+    const map = settings?.shortcuts ?? createDefaultShortcutMap();
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isEditable =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+      if (matchesShortcut(e, map.focusSearch)) {
+        e.preventDefault();
+        const searchEl = document.querySelector<HTMLInputElement>('input[placeholder*="Search" i]');
+        searchEl?.focus();
+        return;
+      }
+      if (isEditable) return;
+
+      if (matchesShortcut(e, map.nextSlide)) {
+        e.preventDefault();
+        handleNextSlide();
+      } else if (matchesShortcut(e, map.prevSlide)) {
+        e.preventDefault();
+        handlePrevSlide();
+      } else if (matchesShortcut(e, map.clearLyrics)) {
+        e.preventDefault();
+        handleClearLyrics();
+      } else if (matchesShortcut(e, map.clearEverything)) {
+        e.preventDefault();
+        handleClearEverything();
+      } else if (matchesShortcut(e, map.blankAudience)) {
+        e.preventDefault();
+        const out = settings?.outputs.find((o) => o.category === 'AUDIENCE');
+        if (out) handleToggleBlankOutput(out.id);
+      } else if (matchesShortcut(e, map.blankStream)) {
+        e.preventDefault();
+        const out = settings?.outputs.find((o) => o.category === 'STREAM');
+        if (out) handleToggleBlankOutput(out.id);
+      } else if (matchesShortcut(e, map.blankStage)) {
+        e.preventDefault();
+        const out = settings?.outputs.find((o) => o.category === 'STAGE');
+        if (out) handleToggleBlankOutput(out.id);
+      } else if (matchesShortcut(e, map.lookA)) {
+        e.preventDefault();
+        handleRecallLookSlot(0);
+      } else if (matchesShortcut(e, map.lookB)) {
+        e.preventDefault();
+        handleRecallLookSlot(1);
+      } else if (matchesShortcut(e, map.lookC)) {
+        e.preventDefault();
+        handleRecallLookSlot(2);
+      } else if (matchesShortcut(e, map.lookD)) {
+        e.preventDefault();
+        handleRecallLookSlot(3);
+      } else if (matchesShortcut(e, map.workspaceShow)) {
+        e.preventDefault();
+        setWorkspace('show');
+      } else if (matchesShortcut(e, map.workspaceScripture)) {
+        e.preventDefault();
+        setWorkspace('scripture');
+      } else if (matchesShortcut(e, map.workspacePresentations)) {
+        e.preventDefault();
+        setWorkspace('presentations');
+      } else if (matchesShortcut(e, map.workspaceMessages)) {
+        e.preventDefault();
+        setWorkspace('messages');
+      } else if (matchesShortcut(e, map.workspaceStage)) {
+        e.preventDefault();
+        setWorkspace('stage');
+      } else if (matchesShortcut(e, map.workspaceBroadcast)) {
+        e.preventDefault();
+        setWorkspace('broadcast');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    handleClearEverything,
+    handleClearLyrics,
+    handleNextSlide,
+    handlePrevSlide,
+    handleRecallLookSlot,
+    handleToggleBlankOutput,
+    settings,
+  ]);
+
   if (loading || !settings) {
     return (
       <div className="app-shell" style={{ alignItems: 'center', justifyContent: 'center' }}>
@@ -2576,6 +3032,8 @@ export const App: React.FC = () => {
         hasLiveSlide={!liveState.cleared && liveState.slide !== null}
         ipadServerRunning={ipadStatus.running}
         ipadConnectedClients={ipadStatus.connectedClients}
+        remoteServerRunning={remoteStatus.running}
+        remoteConnectedClients={remoteStatus.connectedClients}
         streamServerRunning={streamStatus.running}
         streamConnectedClients={streamStatus.connectedClients}
         looks={studioState.looks}
@@ -2590,10 +3048,12 @@ export const App: React.FC = () => {
           setSongEditorState({ mode: 'quick-import', song: createEmptySong('en') })
         }
         onOpenTemplates={() => setTemplateModalOpen(true)}
+        onOpenVideoStudio={() => setVideoStudioOpen(true)}
         onOpenIpadChords={() => {
           void handleRefreshIpadStatus();
           setIpadModalOpen(true);
         }}
+        onOpenRemote={() => setRemoteModalOpen(true)}
         onOpenDisplay={() => setDisplayModalState({ open: true })}
         onOpenSettings={() => setSettingsModalState({ open: true, tab: 'library' })}
       />
@@ -2621,7 +3081,10 @@ export const App: React.FC = () => {
 
         <div className="center-column-with-media">
           <div className="center-workspace">
-            {workspace !== 'messages' && workspace !== 'stage' && workspace !== 'broadcast' && (
+            {workspace !== 'messages' &&
+              workspace !== 'stage' &&
+              workspace !== 'broadcast' &&
+              workspace !== 'presentations' && (
               <LibrarySidebar
                 totalSongs={songs.length}
                 searchQuery={searchQuery}
@@ -2642,6 +3105,7 @@ export const App: React.FC = () => {
                 onQuickImport={() =>
                   setSongEditorState({ mode: 'quick-import', song: createEmptySong('en') })
                 }
+                onImportProPresenter={() => setProPresenterOpen(true)}
                 onSelectPlaylist={(id) => setActivePlaylistId(id)}
                 onManagePlaylists={() => setPlaylistModalOpen(true)}
                 onSelectPlaylistItem={(plId, item) => void handleSelectPlaylistItem(plId, item)}
@@ -2650,7 +3114,25 @@ export const App: React.FC = () => {
               />
             )}
 
-            {workspace === 'broadcast' ? (
+            {workspace === 'presentations' ? (
+              <PresentationsView
+                decks={presentations}
+                activeDeckId={activePresentationId}
+                liveDeckId={
+                  liveState.songId?.startsWith('presentation:')
+                    ? liveState.songId.slice('presentation:'.length)
+                    : null
+                }
+                liveSlideIndex={liveState.activeSlideIndex}
+                externalTools={externalTools}
+                onSelectDeck={setActivePresentationId}
+                onSaveDeck={handleSavePresentation}
+                onDeleteDeck={handleDeletePresentation}
+                onImportPresentation={handleImportPresentation}
+                onPresentSlide={handlePresentSlide}
+                onClearPresentation={handleClearLyrics}
+              />
+            ) : workspace === 'broadcast' ? (
               <BroadcastView
                 settings={settings}
                 liveState={liveState}
@@ -2791,6 +3273,7 @@ export const App: React.FC = () => {
             onClearMedia={handleClearMedia}
             onInspectMedia={(item) => setInspectingMediaId(item.id)}
             onImportMedia={() => void handleImportMedia()}
+            onOpenVideoStudio={() => setVideoStudioOpen(true)}
             onCreatePlaylist={handleCreateMediaPlaylist}
             onDeletePlaylist={handleDeleteMediaPlaylist}
             onCleanUpUnlinked={handleCleanUpUnlinkedMedia}
@@ -2922,6 +3405,8 @@ export const App: React.FC = () => {
           backups={backups}
           indexBuiltAt={indexBuiltAt}
           indexSongCount={indexSongCount}
+          mcpStatus={mcpStatus}
+          onMcpStatusChange={setMcpStatus}
           onClose={() => setSettingsModalState({ open: false, tab: 'library' })}
           onOpenFolder={() => void handleOpenFolder()}
           onChooseFolder={() => void handleChooseFolder()}
@@ -3030,6 +3515,35 @@ export const App: React.FC = () => {
           onClose={() => setActionEditorState(null)}
           onSave={handleSaveAction}
           onDelete={handleDeleteAction}
+        />
+      )}
+
+      {remoteModalOpen && (
+        <PhoneRemoteModal
+          status={remoteStatus}
+          onStatusChange={setRemoteStatus}
+          onClose={() => setRemoteModalOpen(false)}
+        />
+      )}
+
+      {videoStudioOpen && (
+        <VideoStudioModal
+          externalTools={externalTools}
+          onClose={() => setVideoStudioOpen(false)}
+          onSavedToMedia={(item) => {
+            setMediaLibrary((prev) => ({
+              ...prev,
+              items: [...prev.items, item],
+            }));
+            showToast(`Saved "${item.name}" to Media Library.`, 'success');
+          }}
+        />
+      )}
+
+      {proPresenterOpen && (
+        <ProPresenterImportModal
+          onClose={() => setProPresenterOpen(false)}
+          onImportSongs={handleImportProPresenterSongs}
         />
       )}
 

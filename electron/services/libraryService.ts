@@ -40,6 +40,14 @@ import {
   type StageStudioState,
 } from '../../src/shared/looksActions';
 import { validateMediaLibraryData } from '../../src/shared/media';
+import {
+  BUILT_IN_PRESENTATION_TEMPLATES,
+  createPresentationFromTemplate,
+  validatePresentationDeck,
+  validatePresentationsFile,
+  type PresentationDeck,
+} from '../../src/shared/presentations';
+import { createDefaultMcpSettings } from '../../src/shared/mcp';
 import type {
   AppSettings,
   BackupEntry,
@@ -123,6 +131,10 @@ export class LibraryService {
 
   getAudioLibraryPath(): string {
     return resolveInsideRoot(this.libraryPath, 'audio-library.json');
+  }
+
+  getPresentationsPath(): string {
+    return resolveInsideRoot(this.libraryPath, 'presentations.json');
   }
 
   getTemplatesPath(): string {
@@ -212,16 +224,26 @@ export class LibraryService {
 
   private ensureStreamToken(settings: AppSettings): AppSettings {
     const stream = settings.streamServer ?? createDefaultStreamServerSettings();
-    if (stream.streamToken && stream.streamToken.trim().length >= 16) {
-      return { ...settings, streamServer: stream };
-    }
-    return {
-      ...settings,
-      streamServer: {
-        ...stream,
-        streamToken: this.generateStreamToken(),
-      },
-    };
+    const withStream =
+      stream.streamToken && stream.streamToken.trim().length >= 16
+        ? { ...settings, streamServer: stream }
+        : {
+            ...settings,
+            streamServer: {
+              ...stream,
+              streamToken: this.generateStreamToken(),
+            },
+          };
+    const mcp = withStream.mcp ?? createDefaultMcpSettings();
+    return mcp.token && mcp.token.trim().length >= 16
+      ? { ...withStream, mcp }
+      : {
+          ...withStream,
+          mcp: {
+            ...mcp,
+            token: this.generateStreamToken(),
+          },
+        };
   }
 
   private loadOrCreateSettings(): AppSettings {
@@ -238,6 +260,8 @@ export class LibraryService {
       const validated = validateSettingsPatch(defaults, raw, {
         allowPinHash: true,
         allowStreamToken: true,
+        allowRemotePinHash: true,
+        allowMcpToken: true,
       });
       const hadToken = Boolean(
         typeof raw === 'object' &&
@@ -806,6 +830,14 @@ export class LibraryService {
       });
     }
 
+    const presentationsPath = this.getPresentationsPath();
+    if (fs.existsSync(presentationsPath)) {
+      files.push({
+        path: 'presentations.json',
+        content: fs.readFileSync(presentationsPath, 'utf8'),
+      });
+    }
+
     const settingsPath = this.getSettingsPath();
     if (fs.existsSync(settingsPath)) {
       let settingsContent = fs.readFileSync(settingsPath, 'utf8');
@@ -813,12 +845,18 @@ export class LibraryService {
         try {
           const parsed = JSON.parse(settingsContent) as Record<string, unknown>;
           delete parsed.ipadPinHash;
+          delete parsed.remotePinHash;
           if (
             parsed.streamServer &&
             typeof parsed.streamServer === 'object' &&
             !Array.isArray(parsed.streamServer)
           ) {
             delete (parsed.streamServer as Record<string, unknown>).streamToken;
+          }
+          if (parsed.mcp && typeof parsed.mcp === 'object' && !Array.isArray(parsed.mcp)) {
+            const mcpObj = parsed.mcp as Record<string, unknown>;
+            delete mcpObj.token;
+            mcpObj.enabled = false;
           }
           settingsContent = JSON.stringify(parsed, null, 2);
         } catch {
@@ -944,6 +982,7 @@ export class LibraryService {
     let mediaCatalogRestored = false;
     let stageStudioRestored = false;
     let audioCatalogRestored = false;
+    let presentationsImported = 0;
     let settingsRestored = false;
     const warnings = [...validated.warnings];
 
@@ -1039,6 +1078,18 @@ export class LibraryService {
         } catch {
           warnings.push('Skipped invalid audio-library.json inside archive.');
         }
+      } else if (file.path === 'presentations.json') {
+        try {
+          const parsedDecks = JSON.parse(file.content) as unknown;
+          const validatedDecks = validatePresentationsFile(parsedDecks);
+          writeFileAtomicSync(
+            this.getPresentationsPath(),
+            JSON.stringify(validatedDecks, null, 2),
+          );
+          presentationsImported = validatedDecks.length;
+        } catch {
+          warnings.push('Skipped invalid presentations.json inside archive.');
+        }
       } else if (file.path === 'settings.json') {
         try {
           const parsed = JSON.parse(file.content) as unknown;
@@ -1047,21 +1098,36 @@ export class LibraryService {
           const validated = validateSettingsPatch(defaults, parsed, {
             allowPinHash: isInternalRestore,
             allowStreamToken: isInternalRestore,
+            allowRemotePinHash: isInternalRestore,
+            allowMcpToken: isInternalRestore,
           });
-          // Never let an external ZIP import or older pre-PIN backup silently wipe the active iPad PIN or Stream token.
+          // Never let an external ZIP import or older pre-PIN backup silently wipe active secrets.
           const preservedPinHash = isInternalRestore
             ? (this.settings.ipadPinHash ?? validated.ipadPinHash ?? null)
             : (this.settings.ipadPinHash ?? null);
+          const preservedRemotePinHash = isInternalRestore
+            ? (this.settings.remotePinHash ?? validated.remotePinHash ?? null)
+            : (this.settings.remotePinHash ?? null);
           const currentToken = this.settings.streamServer?.streamToken || '';
           const restoredToken = isInternalRestore
             ? (validated.streamServer?.streamToken || currentToken || this.generateStreamToken())
             : (currentToken || this.generateStreamToken());
+          const currentMcpToken = this.settings.mcp?.token || '';
+          const restoredMcpToken = isInternalRestore
+            ? (validated.mcp?.token || currentMcpToken || this.generateStreamToken())
+            : (currentMcpToken || this.generateStreamToken());
           this.saveSettings({
             ...validated,
             ipadPinHash: preservedPinHash,
+            remotePinHash: preservedRemotePinHash,
             streamServer: {
               ...(validated.streamServer ?? defaults.streamServer!),
               streamToken: restoredToken,
+            },
+            mcp: {
+              enabled: isInternalRestore ? Boolean(validated.mcp?.enabled) : Boolean(this.settings.mcp?.enabled),
+              port: validated.mcp?.port ?? this.settings.mcp?.port ?? defaults.mcp!.port,
+              token: restoredMcpToken,
             },
             libraryPath: this.libraryPath,
           });
@@ -1083,6 +1149,7 @@ export class LibraryService {
       mediaCatalogRestored,
       stageStudioRestored,
       audioCatalogRestored,
+      presentationsImported,
       settingsRestored,
       safetyBackupFile: safety.filename,
       warnings,
@@ -1111,6 +1178,43 @@ export class LibraryService {
     return this.importLibraryFromZipBytes(new Uint8Array(bytes), 'pre-restore');
   }
 
+  listPresentations(): PresentationDeck[] {
+    const file = this.getPresentationsPath();
+    if (!fs.existsSync(file)) {
+      const seed = [createPresentationFromTemplate(BUILT_IN_PRESENTATION_TEMPLATES[0])];
+      writeFileAtomicSync(file, JSON.stringify(seed, null, 2));
+      return seed;
+    }
+    try {
+      const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
+      return validatePresentationsFile(raw);
+    } catch {
+      return [];
+    }
+  }
+
+  savePresentation(input: PresentationDeck): PresentationDeck {
+    const validated = validatePresentationDeck(input);
+    const list = this.listPresentations();
+    const idx = list.findIndex((d) => d.id === validated.id);
+    if (idx >= 0) {
+      list[idx] = { ...validated, createdAt: list[idx].createdAt, updatedAt: new Date().toISOString() };
+    } else {
+      list.unshift(validated);
+    }
+    writeFileAtomicSync(this.getPresentationsPath(), JSON.stringify(list, null, 2));
+    void this.maybeAutoBackup();
+    return idx >= 0 ? list[idx] : validated;
+  }
+
+  deletePresentation(deckId: string): PresentationDeck[] {
+    const safeId = validateIdString(deckId, 'presentation ID');
+    const next = this.listPresentations().filter((d) => d.id !== safeId);
+    writeFileAtomicSync(this.getPresentationsPath(), JSON.stringify(next, null, 2));
+    void this.maybeAutoBackup();
+    return next;
+  }
+
   getSnapshot(): LibrarySnapshot {
     return {
       libraryPath: this.libraryPath,
@@ -1125,6 +1229,7 @@ export class LibraryService {
       mediaLibrary: this.mediaService.getLibrary(),
       stageStudio: this.getStageStudio(),
       audioLibrary: this.audioService.getLibrary(),
+      presentations: this.listPresentations(),
     };
   }
 }
