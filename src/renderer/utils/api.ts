@@ -1,4 +1,4 @@
-import type { ChurchDeskApi } from '../../../electron/preload';
+import type { ChurchDeskApi } from '../../shared/ipcApi';
 
 declare global {
   interface Window {

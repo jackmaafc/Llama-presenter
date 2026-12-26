@@ -18,8 +18,9 @@ Your songs, playlists, Bible files, media, slide templates, and stage settings s
 8. [Scripture & Bible Import](#8-scripture--bible-import)
 9. [Slide Templates, Media & Transitions](#9-slide-templates-media--transitions)
 10. [Phase 5 Studio Tools: Stage, Timers, Messages, Props, Looks, Actions & Test Patterns](#10-phase-5-studio-tools-stage-timers-messages-props-looks-actions--test-patterns)
-11. [Backups & Moving to Another Computer](#11-backups--moving-to-another-computer)
-12. [Troubleshooting & Safety Notes](#12-troubleshooting--safety-notes)
+11. [Phase 6 Broadcast & Audio: Lower Thirds, OBS Browser Source, NDI Readiness, Music Player & Audio Routing](#11-phase-6-broadcast--audio-lower-thirds-obs-browser-source-ndi-readiness-music-player--audio-routing)
+12. [Backups & Moving to Another Computer](#12-backups--moving-to-another-computer)
+13. [Troubleshooting & Safety Notes](#13-troubleshooting--safety-notes)
 
 ---
 
@@ -73,9 +74,11 @@ Inside your chosen library folder (by default `Documents/ChurchDesk Library`):
 | `bibles/*.json` | Starter sample Bible plus any licensed Bible translations you import. |
 | `media/` | Your imported background images and videos (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.mp4`, `.webm`, `.mov`, `.m4v`). |
 | `media-library.json` | Metadata for your media items (scaling, loop/playback mode, volume, trim points, cue bookmarks) and media playlists. |
+| `audio/` | Your imported background music and audio files (`.mp3`, `.wav`, `.m4a`, `.aac`, `.ogg`, `.flac`), served via `cdaudio://`. |
+| `audio-library.json` | Metadata for your audio tracks (trim in/out, per-track volume, duration) and audio playlists. |
 | `templates.json` | Custom slide templates you create or duplicate alongside the 5 built-in templates. |
 | `stage-studio.json` | Your Phase 5 studio setup: Stage Display settings, Agenda & General timers, Messages, custom `{{Variables}}`, Props, Audience Looks (A–D), and Actions. |
-| `settings.json` | Display output assignments, language packs, song section groups, transition defaults, iPad server port, and hashed iPad PIN. |
+| `settings.json` | Display output assignments, language packs, song section groups, transition defaults, iPad server port, hashed iPad PIN, Lower Third styling, Speaker Cards, Stream Server config, and Audio routing settings. |
 | `backups/` | Rolling automatic timestamped `.zip` backups (plus manual backups you create). |
 | `cache/search-index.json` | Rebuildable song search index. Safe to delete anytime — click **Rebuild Index** in Settings with zero data loss. |
 
@@ -86,7 +89,7 @@ Inside your chosen library folder (by default `Documents/ChurchDesk Library`):
 ChurchDesk uses a 4-zone dark studio console:
 
 1. **Top Bar:**
-   - Workspace tabs: **Show**, **Scripture**, **Messages**, and **Stage**.
+   - Workspace tabs: **Show**, **Scripture**, **Messages**, **Stage**, and **Broadcast**.
    - Quick song tools: **Import** (Quick Import splitter), **New Song**, and **Templates**.
    - **Audience Looks** dropdown + **A / B / C / D** instant recall buttons.
    - **iPad Chords**, **Display** (screen count badge), and **Settings**.
@@ -96,12 +99,12 @@ ChurchDesk uses a 4-zone dark studio console:
    - Bottom shortcuts for **Audience**, **Stream**, **Stage**, **Display**, and **Settings**.
 3. **Center Workspace + Bottom Media Tray:**
    - In **Show** and **Scripture**, a resizable **Library & Playlists** sidebar sits beside the slide/verse grid, with a collapsible **Media** tray below.
-   - In **Messages** and **Stage**, the center pane expands to give full room for message editing, stage preview, and timers.
+   - In **Messages**, **Stage**, and **Broadcast**, the center pane expands to give full room for message editing, stage preview, timers, lower-third styling, OBS links, and NDI checks.
 4. **Right Output Rail:**
    - Top **blanking pills** (`Audience`, `Stream`, `Stage`, plus any extra screens) with colored status dots.
-   - **Live mini preview canvas** with output tabs underneath.
-   - Vertical **Clear strip**: `Lyric`, `Media`, `Msg`, `Props`, `Open` / `Focus` (opens a separate resizable preview window), and `Clear` (clears everything and blanks outputs).
-   - **4-tab bottom dock**: **Live** (Prev/Next slide + active timer summary), **Timers**, **Props**, and **Actions**.
+   - **Live mini preview canvas** with output tabs underneath (switching to `Stream` previews active lower thirds and speaker cards).
+   - Vertical **Clear strip**: `Lyric`, `Media`, `Audio`, `Msg`, `Props`, `Open` / `Focus` (opens a separate resizable preview window), and `Clear` (clears everything, fades out audio, hides speaker cards, and blanks outputs).
+   - **5-tab bottom dock**: **Live** (Prev/Next slide), **Music** (docked music player & playlists), **Timers**, **Props**, and **Actions**.
 
 ### Helpful Keyboard Shortcuts
 When you are not typing in a text box and no popup dialog is open:
@@ -267,20 +270,51 @@ Built-in calibration patterns with no external media required:
   - **Props:** Clears active Props
   - **Open / Focus:** Opens or brings forward a separate resizable preview window
   - **Clear:** Clears lyrics, media, active messages, active props, and blanks outputs
-- **Bottom Dock Tabs:** Switch quickly between **Live**, **Timers**, **Props**, and **Actions**.
+- **Bottom Dock Tabs:** Switch quickly between **Live**, **Music**, **Timers**, **Props**, and **Actions**.
 
 ---
 
-## 11. Backups & Moving to Another Computer
+## 11. Phase 6 Broadcast & Audio: Lower Thirds, OBS Browser Source, NDI Readiness, Music Player & Audio Routing
+
+### Broadcast Lower Thirds & Speaker Cards (`Broadcast` Tab)
+Switch to the **Broadcast** workspace in the top bar:
+- **Live Transparent Preview:** Preview your lower-third overlay over a transparent checkerboard grid or dark frame using your **Live Output**, a **Sample Song**, or **Sample Scripture**.
+- **5 Band Styles & Safe-Area Controls:** Pick `Clean Bar`, `Glass Pill`, `Accent Left`, `Solid Strip`, or `Minimal Shadow`, choose placement (`Bottom Center`, `Bottom Left`, `Bottom Right`, `Bottom Full Width`), and tune **Bottom Margin**, **Side Margin**, **Font Scale**, **Text Alignment**, **Max Lines per Language**, **Transition** (`Fade`, `Cut`, `Slide Up`), **Show Reference**, **Show Chords**, **Plate Opacity/Radius/Blur**, and colors.
+- **Independent Stream Languages:** Stream defaults to single-language **English (`en`)** and stays synchronized between the **Stream** (`STR`) column in the left rail and the **Broadcast** language toggles without affecting **Audience** or **Stage**.
+- **Saved Speaker Name Cards:** Create reusable speaker plates (Title, Role/Subtitle, Accent Color, and **Manual** or timed **Auto-Dismiss** `5s`–`60s`) and toggle them live in one click.
+
+### Transparent OBS / vMix / Ecamm Browser Source (`/lower3rd` & `/stream`)
+Open **Broadcast → Stream Links (OBS / vMix / Ecamm)**:
+- **Dedicated Local Server:** Runs on `127.0.0.1:41710` by default (configurable host & port) independently from the iPad Chord View server, with live viewer count tracking via Server-Sent Events (SSE).
+- **Native Transparency & Offline Noto Fonts:** Both `/lower3rd` and `/stream` render with a true `rgba(0, 0, 0, 0)` transparent background (no green screen or chroma key needed) and serve ChurchDesk's bundled offline Noto Sans fonts (`Noto Sans`, `Noto Sans Tamil`, `Noto Sans Malayalam`, `Noto Sans Devanagari`).
+- **Token Security & Optional Loopback Toggle:** By default, all Stream endpoints require `?token=...` (or `Authorization: Bearer ...`), and **Refresh Stream Token** immediately rotates the token and disconnects old sessions. An optional **Allow local-only read-only access without token** toggle permits `127.0.0.1` / `::1` loopback viewers on the same computer to connect without `?token=` while still blocking unauthenticated LAN requests. Stream routes are strictly read-only and never expose desktop controls, `ipadPinHash`, or `streamToken`.
+
+### Honest Cross-Platform NDI Readiness (`Broadcast → NDI Status & Readiness`)
+- Inspects standard read-only **Windows** (`NDI 6/5/4 Runtime`, `NDI 6 Tools`, `NDI_RUNTIME_DIR_V*`) and **macOS** (`/Library/NDI SDK for Apple/lib/macOS/libndi.dylib`, `/usr/local/lib/libndi.dylib`, `/opt/homebrew/lib/libndi.dylib`, `/Library/Application Support/NewTek/NDI/libndi.dylib`) paths and displays an honest **Installed** / **Not Installed** badge, detected path/version, and inspected path list.
+- ChurchDesk never downloads or installs external NDI runtimes automatically and does not include a native NDI sender bridge in `v0.6.0` (on macOS, Syphon notes are shown alongside NDI; for immediate live streaming, use the `/lower3rd` Browser Source).
+
+### Docked Music Player & Playlists (`Right Rail → Music` Tab)
+- **Audio Library & Playlists:** Import `.mp3`, `.wav`, `.m4a`, `.aac`, `.ogg`, or `.flac` files via **Add Files…** or drag-and-drop into the Music dock (validated by magic bytes and served via `cdaudio://`). Create, rename, delete, and reorder custom playlists with live track counts and total durations.
+- **Smooth Dual-Deck Playback:** Supports **Play/Pause**, **Prev/Next**, scrub bar, **Shuffle**, **Next / Loop / Stop** modes, adjustable **Fade** (`0–5000 ms`) crossfade/fade-out, per-track **Trim In / Trim Out** & track volume, and **Duck** (smoothly attenuates music when a speaker talks).
+- **Clear Strip Integration:** Click **Audio** in the vertical Clear strip (or **Clear** to clear everything) to smoothly fade out and stop background music.
+
+### Audio Output Routing (`Settings → Audio`)
+- **Output Channel Configuration:** Select **2**, **4**, **8**, or **16** channels (clamped safely to your audio interface's hardware `maxChannelCount`).
+- **Per-Output Device Routing:** Independently choose output devices for **Background Music (Music Dock)**, **Video / Media Slide**, and **Preview / Inspector** via `setSinkId()` (with automatic fallback to the OS default output if unsupported).
+- **Master Gain, Alignment Delay & Ducking:** Adjust **Master Level** (`-60 dB` to `+6 dB` with `0 dB` reset), **Audio Delay** (`0–500 ms` for lip-sync alignment), and **Speaker Ducking** target attenuation (`5%–80%`).
+
+---
+
+## 12. Backups & Moving to Another Computer
 
 Open **Settings → Library & Backups**:
 - **Create Backup Now:** Saves a timestamped `.zip` snapshot inside `backups/` (ChurchDesk keeps up to 10 rolling backups by default).
-- **Restore Backup:** Restores songs, playlists, templates, media library metadata, and `stage-studio.json` cleanly.
-- **Export Library ZIP / Import Library ZIP:** Packages your library (songs, playlists, bibles, media, `templates.json`, `media-library.json`, `stage-studio.json`, and safe display/language settings — excluding your hashed iPad PIN for security) so you can move to another Windows or Mac computer anytime.
+- **Restore Backup:** Restores songs, playlists, templates, media library metadata, `audio-library.json`, and `stage-studio.json` cleanly.
+- **Export Library ZIP / Import Library ZIP:** Packages your library (songs, playlists, bibles, media, `templates.json`, `media-library.json`, `audio-library.json`, `stage-studio.json`, and safe display/language/lower-third/audio settings — excluding your hashed iPad PIN and `streamToken` for security) so you can move to another Windows or Mac computer anytime.
 
 ---
 
-## 12. Troubleshooting & Safety Notes
+## 13. Troubleshooting & Safety Notes
 
 - **Stage / Projector screen looks blank:** Check the top status pills (`Audience`, `Stream`, `Stage`) on the right rail — if a dot is amber, that output is blanked (click the pill to unblank it). Also check that your **Audience Look** isn't hiding Lyrics or Media (click **A** for `Default`), and check **Display → Test Patterns…** to confirm no test pattern is still active.
 - **iPad cannot connect:** Make sure your computer and iPad are on the **same Wi-Fi network** (or phone hotspot), confirm the **iPad Chords** server shows **Running**, and check your Windows/Mac firewall prompt.

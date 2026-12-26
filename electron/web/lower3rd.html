@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ChurchDesk — Stream Lower Thirds</title>
+  <link rel="stylesheet" href="/fonts.css">
+  <link rel="stylesheet" href="/lower3rd.css">
+</head>
+<body>
+  <div id="lower3rd-root" class="lt-root">
+    <div id="stream-props" class="overlay-layer overlay-props" aria-live="polite"></div>
+    <div id="stream-messages" class="overlay-layer overlay-messages" aria-live="polite"></div>
+
+    <div id="lt-bottom-dock" class="lt-bottom-dock pos-bottom-center">
+      <aside id="speaker-card" class="speaker-card trans-fade is-hidden" aria-live="polite">
+        <div id="speaker-accent" class="speaker-accent"></div>
+        <div class="speaker-body">
+          <div id="speaker-title" class="speaker-title"></div>
+          <div id="speaker-subtitle" class="speaker-subtitle"></div>
+        </div>
+      </aside>
+
+      <section id="lower3rd-band" class="lt-band band-clean-bar trans-fade is-hidden" aria-live="polite">
+        <div id="lower3rd-content" class="lt-content"></div>
+      </section>
+    </div>
+  </div>
+  <script src="/lower3rd.js" defer></script>
+</body>
+</html>

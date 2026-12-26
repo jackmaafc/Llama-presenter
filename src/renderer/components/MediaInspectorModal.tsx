@@ -10,10 +10,12 @@ import {
   type MediaPlaylist,
   type MediaScaling,
 } from '@shared/media';
+import { applyMediaSinkId } from '../audio/audioEngine';
 
 interface MediaInspectorModalProps {
   item: MediaItem;
   playlists: MediaPlaylist[];
+  previewAudioDeviceId?: string;
   onClose: () => void;
   onSaveItem: (itemId: string, patch: Partial<MediaItem>) => Promise<void>;
   onDeleteItem: (itemId: string) => Promise<void>;
@@ -24,6 +26,7 @@ interface MediaInspectorModalProps {
 export const MediaInspectorModal: React.FC<MediaInspectorModalProps> = ({
   item,
   playlists,
+  previewAudioDeviceId,
   onClose,
   onSaveItem,
   onDeleteItem,
@@ -54,10 +57,13 @@ export const MediaInspectorModal: React.FC<MediaInspectorModalProps> = ({
     v.muted = muted;
     v.volume = muted ? 0 : Math.max(0, Math.min(1, volume));
     v.playbackRate = Math.max(0.5, Math.min(2.0, playbackRate));
+    if (!muted) {
+      void applyMediaSinkId(v, previewAudioDeviceId);
+    }
     if (previewBgVideoRef.current) {
       previewBgVideoRef.current.playbackRate = Math.max(0.5, Math.min(2.0, playbackRate));
     }
-  }, [muted, playbackRate, volume]);
+  }, [muted, playbackRate, previewAudioDeviceId, volume]);
 
   const isBuiltIn = Boolean(item.builtIn);
   const mediaUrl = item.filename ? buildMediaProtocolUrl(item.filename) : undefined;

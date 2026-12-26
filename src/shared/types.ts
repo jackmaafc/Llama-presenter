@@ -163,6 +163,14 @@ export interface AppSettings {
   mediaTrayCollapsed?: boolean;
   /** Phase 4: docked MEDIA tray card width (120..240 px) */
   mediaCardSize?: number;
+  /** Phase 6: Broadcast / OBS lower-third styling & language settings */
+  lowerThird?: import('./lowerThirds').LowerThirdConfig;
+  /** Phase 6: Saved reusable speaker name cards */
+  speakerCards?: import('./lowerThirds').SpeakerCardItem[];
+  /** Phase 6: Built-in OBS/vMix/Ecamm local HTTP + SSE server settings (streamToken stripped from renderer) */
+  streamServer?: import('./lowerThirds').StreamServerSettings;
+  /** Phase 6: Audio routing, channel count, delay, master level, and playback preferences */
+  audio?: import('./audio').AudioRoutingSettings;
 }
 
 export interface IpadInterfaceInfo {
@@ -194,6 +202,20 @@ export interface IpadServerStatus {
   qrDataUrl: string | null;
   connectedClients: number;
   hasPin: boolean;
+  interfaces: IpadInterfaceInfo[];
+  lastError: string | null;
+}
+
+export interface StreamServerStatus {
+  running: boolean;
+  host: string;
+  port: number;
+  urlLower3rd: string | null;
+  urlStream: string | null;
+  urlNoTokenLower3rd: string | null;
+  connectedClients: number;
+  hasToken: boolean;
+  localReadOnlyNoToken: boolean;
   interfaces: IpadInterfaceInfo[];
   lastError: string | null;
 }
@@ -300,6 +322,7 @@ export interface LibrarySnapshot {
   templates?: import('./templates').SlideTemplate[];
   mediaLibrary?: import('./media').MediaLibraryData;
   stageStudio?: import('./looksActions').StageStudioState;
+  audioLibrary?: import('./audio').AudioLibraryData;
 }
 
 export interface ZipImportReport {
@@ -309,6 +332,7 @@ export interface ZipImportReport {
   templatesImported?: number;
   mediaCatalogRestored?: boolean;
   stageStudioRestored?: boolean;
+  audioCatalogRestored?: boolean;
   settingsRestored: boolean;
   safetyBackupFile: string | null;
   warnings: string[];

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -13,9 +13,16 @@ import {
   Plus,
   RotateCcw,
   Trash2,
+  VolumeX,
   X,
 } from 'lucide-react';
+import type { AudioLibraryData, AudioRoutingSettings } from '@shared/audio';
 import type { ActionItem, AudienceLook, TestPatternType } from '@shared/looksActions';
+import {
+  buildStreamLivePayload,
+  isSpeakerCardExpired,
+  type ActiveSpeakerCardState,
+} from '@shared/lowerThirds';
 import {
   interpolateTokens,
   type ActiveMessageState,
@@ -35,16 +42,20 @@ import {
 } from '@shared/stage';
 import { resolveTemplateForSlide, type SlideTemplate } from '@shared/templates';
 import { DEFAULT_MEDIA_TRANSITION } from '@shared/transitions';
-import type { LanguagePack, LiveState, OutputCategory, OutputConfig } from '@shared/types';
+import type { AppSettings, LanguagePack, LiveState, OutputCategory, OutputConfig } from '@shared/types';
+import type { AudioEngineSnapshot } from '../audio/audioEngine';
 import { BackgroundMediaLayer } from './BackgroundMediaLayer';
+import { LowerThirdPreview } from './LowerThirdPreview';
+import { MusicDockPanel } from './MusicDockPanel';
 import { SlideTextView } from './SlideTextView';
 import { StageMonitorCanvas } from './StageMonitorCanvas';
 import { StageOverlays } from './StageOverlays';
 import { TestPatternOverlay } from './TestPatternOverlay';
 
-type DockTab = 'live' | 'timers' | 'props' | 'actions';
+type DockTab = 'live' | 'music' | 'timers' | 'props' | 'actions';
 
 interface RightOutputRailProps {
+  settings: AppSettings;
   outputs: OutputConfig[];
   openOutputIds: string[];
   previewOutputId: string;
@@ -52,6 +63,7 @@ interface RightOutputRailProps {
   templates: SlideTemplate[];
   liveState: LiveState;
   activeLook: AudienceLook;
+  activeSpeakerCard: ActiveSpeakerCardState | null;
   activeMessages: ActiveMessageState[];
   activeProps: ActivePropState[];
   stageConfig: StageDisplayConfig;
@@ -61,6 +73,9 @@ interface RightOutputRailProps {
   customVariables: Record<string, string>;
   actions: ActionItem[];
   activeTestPatterns: Record<string, TestPatternType>;
+  audioLibrary: AudioLibraryData;
+  audioSettings: AudioRoutingSettings;
+  audioSnapshot: AudioEngineSnapshot;
   nowMs: number;
   canPrevSlide: boolean;
   canNextSlide: boolean;
@@ -69,6 +84,7 @@ interface RightOutputRailProps {
   onOpenPreviewWindow: (outputId: string) => void;
   onClearLyrics: () => void;
   onClearMedia: () => void;
+  onClearAudio: () => void;
   onClearMessages: () => void;
   onClearProps: () => void;
   onClearEverything: () => void;
@@ -82,6 +98,9 @@ interface RightOutputRailProps {
   onRunAction: (action: ActionItem) => void;
   onNewAction: () => void;
   onEditAction: (action: ActionItem) => void;
+  onAudioLibraryChange: (next: AudioLibraryData) => void;
+  onUpdateAudioSettings: (patch: Partial<AudioRoutingSettings>) => void;
+  onNotify?: (message: string, kind?: 'info' | 'success' | 'error') => void;
   onMediaEnded?: (itemId: string, revision: number) => void;
 }
 
@@ -95,6 +114,7 @@ const PROP_POSITIONS: Array<{ value: PropPosition; label: string }> = [
 ];
 
 export const RightOutputRail: React.FC<RightOutputRailProps> = ({
+  settings,
   outputs,
   openOutputIds,
   previewOutputId,
@@ -102,6 +122,7 @@ export const RightOutputRail: React.FC<RightOutputRailProps> = ({
   templates,
   liveState,
   activeLook,
+  activeSpeakerCard,
   activeMessages,
   activeProps,
   stageConfig,
@@ -111,6 +132,9 @@ export const RightOutputRail: React.FC<RightOutputRailProps> = ({
   customVariables,
   actions,
   activeTestPatterns,
+  audioLibrary,
+  audioSettings,
+  audioSnapshot,
   nowMs,
   canPrevSlide,
   canNextSlide,
@@ -119,6 +143,7 @@ export const RightOutputRail: React.FC<RightOutputRailProps> = ({
   onOpenPreviewWindow,
   onClearLyrics,
   onClearMedia,
+  onClearAudio,
   onClearMessages,
   onClearProps,
   onClearEverything,
@@ -132,6 +157,9 @@ export const RightOutputRail: React.FC<RightOutputRailProps> = ({
   onRunAction,
   onNewAction,
   onEditAction,
+  onAudioLibraryChange,
+  onUpdateAudioSettings,
+  onNotify,
   onMediaEnded,
 }) => {
   const [dockTab, setDockTab] = useState<DockTab>('live');
@@ -141,15 +169,60 @@ export const RightOutputRail: React.FC<RightOutputRailProps> = ({
     outputs.find((o) => o.id === previewOutputId) || outputs[0] || null;
   const hasLiveContent = !liveState.cleared && liveState.slide !== null;
   const hasLiveMedia = Boolean(liveState.backgroundMedia);
+  const hasLiveAudio = audioSnapshot.currentTrackId !== null && audioSnapshot.status !== 'stopped';
+  const liveSpeaker =
+    activeSpeakerCard && !isSpeakerCardExpired(activeSpeakerCard, nowMs)
+      ? activeSpeakerCard
+      : null;
+  const hasActiveSpeakerCard = Boolean(liveSpeaker);
   const isPreviewOpen = previewOutput ? openOutputIds.includes(previewOutput.id) : false;
   const activePattern = previewOutput ? activeTestPatterns[previewOutput.id] : undefined;
 
   const isStagePreview = previewOutput?.category === 'STAGE' && stageConfig.mode !== 'mirror';
+  const isStreamPreview = previewOutput?.category === 'STREAM';
   const showMediaLayer = activeLook.showMedia && hasLiveMedia;
   const showLyricsLayer = activeLook.showLyrics && hasLiveContent && liveState.slide !== null;
   const showChordsOnPreview = Boolean(
     previewOutput && (previewOutput.showChords || activeLook.showChords),
   );
+
+  const streamPreviewPayload = useMemo(
+    () =>
+      buildStreamLivePayload({
+        liveState: {
+          ...liveState,
+          studio: {
+            activeLook,
+            activeMessages,
+            activeProps,
+            stageTimers,
+            generalTimers,
+            customVariables,
+            stageConfig,
+            activeTestPatterns,
+          },
+        },
+        settings,
+        activeSpeakerCard: liveSpeaker,
+        nowMs,
+      }),
+    [
+      activeLook,
+      activeMessages,
+      activeProps,
+      activeTestPatterns,
+      customVariables,
+      generalTimers,
+      liveSpeaker,
+      liveState,
+      nowMs,
+      settings,
+      stageConfig,
+      stageTimers,
+    ],
+  );
+  const useStreamLowerThirdOverlay =
+    isStreamPreview && (streamPreviewPayload.lowerThird.enabled || hasActiveSpeakerCard);
 
   const resolvedTemplate = resolveTemplateForSlide({
     templates,
@@ -262,6 +335,43 @@ export const RightOutputRail: React.FC<RightOutputRailProps> = ({
                 showChords={stageConfig.showChordsOnStage && (previewOutput.showChords || activeLook.showChords)}
                 compact
               />
+            ) : isStreamPreview && useStreamLowerThirdOverlay ? (
+              <>
+                {showMediaLayer && (
+                  <BackgroundMediaLayer
+                    media={liveState.backgroundMedia}
+                    transition={liveState.mediaTransition || DEFAULT_MEDIA_TRANSITION}
+                    forceMute={true}
+                    onMediaEnded={(ended) => onMediaEnded?.(ended.itemId, ended.revision)}
+                  />
+                )}
+
+                {!showMediaLayer &&
+                  !streamPreviewPayload.slide &&
+                  !streamPreviewPayload.activeSpeakerCard &&
+                  streamPreviewPayload.messages.length === 0 &&
+                  streamPreviewPayload.props.length === 0 && (
+                    <span className="mini-preview-blank" style={{ position: 'relative', zIndex: 2 }}>
+                      {!streamPreviewPayload.lowerThird.enabled && hasLiveContent
+                        ? 'Lower Thirds Off'
+                        : 'No Live Slide'}
+                    </span>
+                  )}
+
+                <div
+                  style={{
+                    position: 'absolute',
+                    inset: 0,
+                    zIndex: 4,
+                  }}
+                >
+                  <LowerThirdPreview
+                    payload={streamPreviewPayload}
+                    checkerboard={false}
+                    embedded={true}
+                  />
+                </div>
+              </>
             ) : (
               <>
                 {showMediaLayer && (
@@ -367,6 +477,17 @@ export const RightOutputRail: React.FC<RightOutputRailProps> = ({
           <button
             type="button"
             className="clear-strip-btn"
+            disabled={!hasLiveAudio}
+            onClick={onClearAudio}
+            title="Fade out and stop background music"
+          >
+            <VolumeX size={13} />
+            <span>Audio</span>
+          </button>
+
+          <button
+            type="button"
+            className="clear-strip-btn"
             disabled={activeMessages.length === 0}
             onClick={onClearMessages}
             title="Clear active Messages"
@@ -403,12 +524,14 @@ export const RightOutputRail: React.FC<RightOutputRailProps> = ({
             disabled={
               !hasLiveContent &&
               !hasLiveMedia &&
+              !hasLiveAudio &&
+              !hasActiveSpeakerCard &&
               activeMessages.length === 0 &&
               activeProps.length === 0 &&
               outputs.every((o) => o.blanked)
             }
             onClick={onClearEverything}
-            title="Clear Everything — lyrics, media, messages, props, and blank outputs"
+            title="Clear Everything — lyrics, media, audio, speaker card, messages, props, and blank outputs"
           >
             <X size={15} />
             <span>Clear</span>
@@ -416,12 +539,13 @@ export const RightOutputRail: React.FC<RightOutputRailProps> = ({
         </div>
       </div>
 
-      {/* Compact 4-Tab Bottom Dock: Live | Timers | Props | Actions */}
+      {/* Compact 5-Tab Bottom Dock: Live | Music | Timers | Props | Actions */}
       <div className="cd-dock-card">
         <div className="cd-dock-tabs" role="tablist">
           {(
             [
               ['live', 'Live'],
+              ['music', audioSnapshot.playing ? 'Music ●' : 'Music'],
               ['timers', 'Timers'],
               ['props', `Props${activeProps.length ? ` (${activeProps.length})` : ''}`],
               ['actions', 'Actions'],
@@ -441,6 +565,17 @@ export const RightOutputRail: React.FC<RightOutputRailProps> = ({
         </div>
 
         <div className="cd-dock-body">
+          {dockTab === 'music' && (
+            <MusicDockPanel
+              library={audioLibrary}
+              audioSettings={audioSettings}
+              snapshot={audioSnapshot}
+              onLibraryChange={onAudioLibraryChange}
+              onUpdateAudioSettings={onUpdateAudioSettings}
+              onNotify={onNotify}
+            />
+          )}
+
           {dockTab === 'live' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div>

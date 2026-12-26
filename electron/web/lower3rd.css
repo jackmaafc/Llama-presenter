@@ -1,0 +1,291 @@
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0) !important;
+  font-family: "Noto Sans", "Noto Sans Tamil", "Noto Sans Malayalam", "Noto Sans Devanagari", system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+.lt-root {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0);
+  pointer-events: none;
+}
+
+/* Stream Messages & Props Overlay Layers */
+.overlay-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 20;
+}
+
+.overlay-banner {
+  position: absolute;
+  max-width: min(82vw, 1400px);
+  padding: 10px 22px;
+  border-radius: 10px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: 0.01em;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.overlay-pos-top {
+  top: 28px;
+  left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+}
+
+.overlay-pos-center {
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  text-align: center;
+}
+
+.overlay-pos-bottom {
+  bottom: 28px;
+  left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+}
+
+.overlay-pos-bottom-bar {
+  bottom: 18px;
+  left: 36px;
+  right: 36px;
+  max-width: none;
+  text-align: center;
+}
+
+.overlay-pos-top-left {
+  top: 28px;
+  left: 36px;
+}
+
+.overlay-pos-top-right {
+  top: 28px;
+  right: 36px;
+  text-align: right;
+}
+
+.overlay-pos-bottom-left {
+  bottom: 28px;
+  left: 36px;
+}
+
+.overlay-pos-bottom-right {
+  bottom: 28px;
+  right: 36px;
+  text-align: right;
+}
+
+/* Bottom Dock Wrapper for Speaker Card + Lower-Third Band */
+.lt-bottom-dock {
+  position: fixed;
+  bottom: 42px;
+  left: 56px;
+  right: 56px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  z-index: 10;
+  pointer-events: none;
+}
+
+.lt-bottom-dock.pos-bottom-center {
+  align-items: center;
+}
+
+.lt-bottom-dock.pos-bottom-left {
+  align-items: flex-start;
+}
+
+.lt-bottom-dock.pos-bottom-right {
+  align-items: flex-end;
+}
+
+.lt-bottom-dock.pos-bottom-full {
+  align-items: stretch;
+}
+
+/* Speaker Name Card */
+.speaker-card {
+  display: inline-flex;
+  align-items: stretch;
+  max-width: min(760px, 100%);
+  min-width: 260px;
+  background: rgba(20, 20, 24, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(10px);
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.speaker-accent {
+  width: 6px;
+  flex-shrink: 0;
+  background-color: #FCDF50;
+}
+
+.speaker-body {
+  padding: 10px 20px 11px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.speaker-title {
+  font-size: 24px;
+  font-weight: 700;
+  color: #FDF7E8;
+  line-height: 1.2;
+}
+
+.speaker-subtitle {
+  font-size: 16px;
+  font-weight: 500;
+  color: #E2DAC4;
+  line-height: 1.25;
+}
+
+/* Lower-Third Lyric / Scripture Band */
+.lt-band {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 320px;
+  padding: 16px 28px;
+  border-radius: 12px;
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.pos-bottom-full .lt-band {
+  width: 100%;
+}
+
+/* Band Styles */
+.band-clean-bar {
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.48);
+}
+
+.band-glass-pill {
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 0 14px 38px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.band-accent-left {
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-left-width: 6px;
+  border-left-style: solid;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+}
+
+.band-solid-strip {
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-top-width: 3px;
+  border-top-style: solid;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+}
+
+.band-minimal-shadow {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  padding: 8px 14px;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.94), 0 1px 3px rgba(0, 0, 0, 0.98);
+}
+
+/* Transitions */
+.trans-fade {
+  transition-property: opacity;
+  transition-timing-function: ease;
+}
+
+.trans-slide-up {
+  transition-property: opacity, transform;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.trans-cut {
+  transition: none !important;
+}
+
+.is-hidden {
+  opacity: 0 !important;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.trans-slide-up.is-hidden {
+  transform: translateY(20px);
+}
+
+.lt-content {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lt-lang-block {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.lt-line {
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1.28;
+  letter-spacing: 0.005em;
+  word-break: break-word;
+}
+
+.lt-line-secondary {
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.lt-chord-tag {
+  font-size: 0.72em;
+  font-weight: 700;
+  color: #FCDF50;
+  vertical-align: super;
+  margin-right: 3px;
+}
+
+.lt-reference {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  margin-bottom: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .trans-fade,
+  .trans-slide-up {
+    transition: none !important;
+  }
+  .trans-slide-up.is-hidden {
+    transform: none;
+  }
+}

@@ -8,6 +8,7 @@ import {
   MessageSquare,
   Monitor,
   Music2,
+  Radio,
   Settings,
   Smartphone,
   Sparkles,
@@ -16,7 +17,7 @@ import {
 import type { AudienceLook, LookSlots } from '@shared/looksActions';
 import { Logo } from './Logo';
 
-export type WorkspaceMode = 'show' | 'scripture' | 'messages' | 'stage';
+export type WorkspaceMode = 'show' | 'scripture' | 'messages' | 'stage' | 'broadcast';
 
 interface TopBarProps {
   workspace: WorkspaceMode;
@@ -24,6 +25,8 @@ interface TopBarProps {
   hasLiveSlide: boolean;
   ipadServerRunning: boolean;
   ipadConnectedClients: number;
+  streamServerRunning: boolean;
+  streamConnectedClients: number;
   looks: AudienceLook[];
   lookSlots: LookSlots;
   activeLookId: string;
@@ -47,6 +50,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   hasLiveSlide,
   ipadServerRunning,
   ipadConnectedClients,
+  streamServerRunning,
+  streamConnectedClients,
   looks,
   lookSlots,
   activeLookId,
@@ -83,7 +88,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         <div className="brand">
           <Logo size={26} />
           <span className="brand-name">ChurchDesk</span>
-          <span className="brand-badge">Phase 5</span>
+          <span className="brand-badge">Phase 6</span>
         </div>
 
         <button
@@ -124,6 +129,22 @@ export const TopBar: React.FC<TopBarProps> = ({
         >
           <Timer size={14} />
           <span>Stage</span>
+        </button>
+
+        <button
+          type="button"
+          className={`nav-pill ${workspace === 'broadcast' ? 'active' : ''}`}
+          onClick={() => onSelectWorkspace('broadcast')}
+          title="Broadcast lower thirds, speaker cards, OBS/vMix/Ecamm links, and NDI status"
+        >
+          {streamServerRunning && (
+            <span className={`dot ${streamConnectedClients > 0 ? 'red' : 'green'}`} />
+          )}
+          <Radio size={14} />
+          <span>Broadcast</span>
+          {streamServerRunning && streamConnectedClients > 0 && (
+            <span className="cd-broadcast-count-pill">{streamConnectedClients}</span>
+          )}
         </button>
 
         <button

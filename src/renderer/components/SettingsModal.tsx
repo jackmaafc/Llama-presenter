@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { sanitizeLangCode } from '@shared/chordpro';
+import { createDefaultAudioRoutingSettings } from '@shared/audio';
 import { APP_VERSION, DEFAULT_SONG_GROUPS, SECTION_TYPES } from '@shared/defaults';
 import type {
   AppSettings,
@@ -21,8 +22,9 @@ import type {
   SongGroup,
 } from '@shared/types';
 import { formatBytes, formatDateTime } from '../utils/api';
+import { AudioSettingsPanel } from './AudioSettingsPanel';
 
-export type SettingsTab = 'library' | 'languages' | 'groups' | 'about';
+export type SettingsTab = 'library' | 'languages' | 'audio' | 'groups' | 'about';
 
 interface SettingsModalProps {
   initialTab?: SettingsTab;
@@ -139,6 +141,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             onClick={() => setTab('languages')}
           >
             Languages &amp; Fonts
+          </button>
+          <button
+            type="button"
+            className={`nav-pill ${tab === 'audio' ? 'active' : ''}`}
+            onClick={() => setTab('audio')}
+          >
+            Audio
           </button>
           <button
             type="button"
@@ -367,6 +376,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </>
           )}
 
+          {tab === 'audio' && (
+            <AudioSettingsPanel
+              audioSettings={settings.audio ?? createDefaultAudioRoutingSettings()}
+              onSaveAudioSettings={(patch) => {
+                const current = settings.audio ?? createDefaultAudioRoutingSettings();
+                onSaveSettings({ audio: { ...current, ...patch } });
+              }}
+            />
+          )}
+
           {tab === 'groups' && (
             <div className="card-box">
               <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
@@ -455,11 +474,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <h3 style={{ margin: 0, fontSize: 18 }}>ChurchDesk v{APP_VERSION}</h3>
               <p style={{ margin: 0, color: 'var(--text-secondary)', lineHeight: 1.6 }}>
                 A personal, offline-first church presentation desktop app built for Windows and Mac.
-                ChurchDesk v{APP_VERSION} (Phases 1–5) includes readable ChordPro UTF-8 song storage,
+                ChurchDesk v{APP_VERSION} (Phases 1–6) includes readable ChordPro UTF-8 song storage,
                 multilingual Tamil/Malayalam/Hindi translations, rebuildable search, service playlists,
                 local Wi-Fi iPad Chord View with offline songbooks, Scripture lookup &amp; Bible import,
                 slide templates, transitions &amp; background media, Stage confidence monitor &amp; timers,
                 live Messages, Props, Audience Looks A–D, Actions macros, Display Test Patterns,
+                Broadcast Lower Thirds &amp; Speaker Cards, transparent OBS/vMix/Ecamm Browser Source
+                (<code>/lower3rd</code> &amp; <code>/stream</code>), read-only NDI Runtime readiness checks,
+                a docked Music Player &amp; Playlists (<code>cdaudio://</code>), Audio Output Routing,
                 rolling backups, safe ZIP export/import, and 4+ screen output support.
               </p>
               <div

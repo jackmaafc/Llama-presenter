@@ -1,24 +1,37 @@
 import { app, BrowserWindow, dialog, ipcMain, protocol, screen, session, shell } from 'electron';
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { pathToFileURL } from 'url';
-import { APP_VERSION, DEFAULT_IPAD_PORT } from '../src/shared/defaults';
+import { ALLOWED_AUDIO_EXTENSIONS, type AudioTrack } from '../src/shared/audio';
+import { APP_VERSION, DEFAULT_IPAD_PORT, DEFAULT_STREAM_PORT } from '../src/shared/defaults';
+import {
+  buildStreamLivePayload,
+  createDefaultStreamServerSettings,
+  type ActiveSpeakerCardState,
+  type StreamServerSettings,
+} from '../src/shared/lowerThirds';
 import { ALLOWED_MEDIA_EXTENSIONS, isSafeMediaFilename, type MediaItem } from '../src/shared/media';
 import { buildWebLyricsSearchUrl } from '../src/shared/searchIndex';
 import type {
   AppSettings,
   IpadOfflineScope,
   LibrarySnapshot,
+  LiveState,
   OperationResult,
   Playlist,
   Song,
 } from '../src/shared/types';
 import { writeFileAtomicSync } from './services/atomicFile';
+import { serveCdaudioResponse } from './services/audioService';
 import { previewBibleFile } from './services/bibleParser';
 import { exportChordPdfBytes, exportOfflineHtmlSongbook } from './services/chordExport';
 import { DisplayService } from './services/displayService';
 import { IpadServer } from './services/ipadServer';
 import {
+  validateActiveSpeakerCardInput,
+  validateAudioBufferImport,
+  validateAudioTrackIdList,
   validateBibleImportInput,
   validateBibleLookupInput,
   validateBibleSearchOptions,
@@ -37,10 +50,12 @@ import {
 } from './services/ipcValidation';
 import { LibraryService } from './services/libraryService';
 import { serveCdmediaResponse } from './services/mediaService';
+import { detectNdiRuntime } from './services/ndiService';
 import { generateRandomPin, hashPin, validatePinFormat } from './services/pinAuth';
 import { assertSafeFilename, validateExternalHttpsUrl } from './services/security';
+import { StreamServer } from './services/streamServer';
 
-// Register custom cdmedia:// protocol as privileged BEFORE app.whenReady()
+// Register custom cdmedia:// and cdaudio:// protocols as privileged BEFORE app.whenReady()
 protocol.registerSchemesAsPrivileged([
   {
     scheme: 'cdmedia',
@@ -52,20 +67,104 @@ protocol.registerSchemesAsPrivileged([
       corsEnabled: false,
     },
   },
+  {
+    scheme: 'cdaudio',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      stream: true,
+      corsEnabled: true,
+    },
+  },
 ]);
 
 let mainWindow: BrowserWindow | null = null;
 let libraryService: LibraryService | null = null;
 let displayService: DisplayService | null = null;
 let ipadServer: IpadServer | null = null;
+let streamServer: StreamServer | null = null;
+let currentActiveSpeakerCard: ActiveSpeakerCardState | null = null;
 let lastForwardedMediaEndedKey = '';
 /** Tracks absolute file paths explicitly picked by the user via the Bible open dialog. */
 const approvedBibleImportPaths = new Set<string>();
 
-/** Removes the scrypt PIN hash before sending settings to any renderer/projector window. */
+/** Removes secrets (scrypt PIN hash & OBS stream token) before sending settings to any renderer/projector window. */
 function sanitizeSettingsForRenderer(settings: AppSettings): AppSettings {
-  const { ipadPinHash: _omitted, ...safe } = settings;
-  return safe;
+  const { ipadPinHash: _omittedPin, streamServer: streamCfg, ...safe } = settings;
+  if (!streamCfg) {
+    return safe;
+  }
+  const { streamToken: _omittedToken, ...safeStream } = streamCfg;
+  return {
+    ...safe,
+    streamServer: {
+      ...safeStream,
+      streamToken: '',
+    },
+  };
+}
+
+function publishCurrentStreamPayload(
+  liveStateOverride?: LiveState,
+  speakerCardOverride?: ActiveSpeakerCardState | null,
+): void {
+  if (!streamServer || !libraryService || !displayService) return;
+  const liveState = liveStateOverride ?? displayService.getLastLiveState();
+  const settings = libraryService.getSettings();
+  const speakerCard =
+    speakerCardOverride !== undefined ? speakerCardOverride : currentActiveSpeakerCard;
+  const payload = buildStreamLivePayload({
+    liveState,
+    settings,
+    activeSpeakerCard: speakerCard,
+  });
+  streamServer.broadcastPayload(payload);
+}
+
+async function syncStreamServerAfterLibraryChange(
+  prevStream: StreamServerSettings | undefined,
+  forceRevokeToken = false,
+): Promise<void> {
+  if (!streamServer || !libraryService) return;
+  const currentSettings = libraryService.getSettings();
+  let streamCfg = currentSettings.streamServer ?? createDefaultStreamServerSettings();
+  if (!streamCfg.streamToken || streamCfg.streamToken.trim().length < 16) {
+    streamCfg = {
+      ...streamCfg,
+      streamToken: crypto.randomBytes(24).toString('base64url'),
+    };
+    libraryService.saveSettings({
+      ...currentSettings,
+      streamServer: streamCfg,
+    });
+  }
+
+  if (forceRevokeToken || streamCfg.streamToken !== prevStream?.streamToken) {
+    streamServer.setToken(streamCfg.streamToken);
+  }
+  streamServer.setLocalReadOnlyNoToken(Boolean(streamCfg.localReadOnlyNoToken));
+
+  const status = streamServer.getStatus();
+  if (
+    status.running &&
+    (status.host !== streamCfg.host || status.port !== streamCfg.port)
+  ) {
+    try {
+      await streamServer.start({ host: streamCfg.host, port: streamCfg.port });
+    } catch {
+      try {
+        await streamServer.start({ host: streamCfg.host, port: 0 });
+      } catch {
+        // Ignore bind error on switch
+      }
+    }
+  }
+
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('stream:status-changed', streamServer.getStatus());
+  }
+  publishCurrentStreamPayload();
 }
 
 function sanitizeSnapshotForRenderer(snapshot: LibrarySnapshot): LibrarySnapshot {
@@ -173,7 +272,7 @@ function getDistDir(): string {
 
 function installStrictCsp(): void {
   const cspHeader =
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: cdmedia:; media-src 'self' cdmedia:; connect-src 'self';";
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: cdmedia:; media-src 'self' cdmedia: cdaudio:; connect-src 'self';";
 
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
     const headers = { ...(details.responseHeaders || {}) };
@@ -307,12 +406,30 @@ function registerIpcHandlers(): void {
   );
 
   ipcMain.handle('settings:save', (_event, rawPatch: unknown) =>
-    wrapIpc(() => {
-      const next = validateSettingsPatch(libraryService!.getSettings(), rawPatch);
+    wrapIpc(async () => {
+      const prevSettings = libraryService!.getSettings();
+      const next = validateSettingsPatch(prevSettings, rawPatch);
       const saved = libraryService!.saveSettings(next);
       const safe = sanitizeSettingsForRenderer(saved);
       displayService?.broadcastSettings(safe);
       displayService?.syncOutputsWithSettings(safe);
+      if (streamServer) {
+        const prevStream = prevSettings.streamServer;
+        const nextStream = saved.streamServer;
+        streamServer.setLocalReadOnlyNoToken(Boolean(nextStream?.localReadOnlyNoToken));
+        const status = streamServer.getStatus();
+        if (
+          status.running &&
+          nextStream &&
+          (prevStream?.host !== nextStream.host || prevStream?.port !== nextStream.port)
+        ) {
+          await streamServer.start({ host: nextStream.host, port: nextStream.port });
+        }
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('stream:status-changed', streamServer.getStatus());
+        }
+        publishCurrentStreamPayload();
+      }
       return safe;
     }),
   );
@@ -336,6 +453,7 @@ function registerIpcHandlers(): void {
         properties: ['openDirectory', 'createDirectory'],
       });
       if (result.canceled || result.filePaths.length === 0) return null;
+      const prevStream = libraryService!.getSettings().streamServer;
       const newPath = result.filePaths[0];
       const snap = await libraryService!.switchLibraryPath(newPath);
       const safeSnap = sanitizeSnapshotForRenderer(snap);
@@ -343,6 +461,7 @@ function registerIpcHandlers(): void {
       displayService?.broadcastTemplates(libraryService!.listTemplates());
       ipadServer?.notifyPinChanged();
       ipadServer?.broadcastLibraryUpdated();
+      await syncStreamServerAfterLibraryChange(prevStream, true);
       return safeSnap;
     }),
   );
@@ -373,7 +492,9 @@ function registerIpcHandlers(): void {
         properties: ['openFile'],
       });
       if (result.canceled || result.filePaths.length === 0) return null;
-      const prevPinHash = libraryService!.getSettings().ipadPinHash ?? null;
+      const prevSettings = libraryService!.getSettings();
+      const prevPinHash = prevSettings.ipadPinHash ?? null;
+      const prevStream = prevSettings.streamServer;
       const report = await libraryService!.importLibraryFromZipPath(result.filePaths[0]);
       const nextSettings = libraryService!.getSettings();
       displayService?.broadcastSettings(sanitizeSettingsForRenderer(nextSettings));
@@ -382,6 +503,7 @@ function registerIpcHandlers(): void {
         ipadServer?.notifyPinChanged();
       }
       ipadServer?.broadcastLibraryUpdated();
+      await syncStreamServerAfterLibraryChange(prevStream, false);
       return report;
     }),
   );
@@ -392,7 +514,9 @@ function registerIpcHandlers(): void {
     wrapIpc(async () => {
       if (typeof rawFilename !== 'string') throw new Error('Invalid backup filename.');
       const safeName = assertSafeFilename(rawFilename, '.zip');
-      const prevPinHash = libraryService!.getSettings().ipadPinHash ?? null;
+      const prevSettings = libraryService!.getSettings();
+      const prevPinHash = prevSettings.ipadPinHash ?? null;
+      const prevStream = prevSettings.streamServer;
       const report = await libraryService!.restoreBackup(safeName);
       const nextSettings = libraryService!.getSettings();
       displayService?.broadcastSettings(sanitizeSettingsForRenderer(nextSettings));
@@ -401,6 +525,7 @@ function registerIpcHandlers(): void {
         ipadServer?.notifyPinChanged();
       }
       ipadServer?.broadcastLibraryUpdated();
+      await syncStreamServerAfterLibraryChange(prevStream, true);
       return report;
     }),
   );
@@ -707,6 +832,7 @@ function registerIpcHandlers(): void {
       const state = validateLiveStateInput(rawState);
       displayService!.broadcastLiveState(state);
       ipadServer?.broadcastLiveState(state);
+      publishCurrentStreamPayload(state);
     }),
   );
 
@@ -820,6 +946,202 @@ function registerIpcHandlers(): void {
       };
     }),
   );
+
+  // ---- Audio Library & Playlists (Phase 6) ----
+
+  ipcMain.handle('audio:getLibrary', () =>
+    wrapIpc(() => libraryService!.getAudioService().getLibrary()),
+  );
+
+  ipcMain.handle('audio:importDialog', () =>
+    wrapIpc(async () => {
+      if (!mainWindow) return null;
+      const extensions = ALLOWED_AUDIO_EXTENSIONS.map((ext) => ext.slice(1));
+      const result = await dialog.showOpenDialog(mainWindow, {
+        title: 'Import Background Music & Audio Files',
+        filters: [{ name: 'Audio Files', extensions }],
+        properties: ['openFile', 'multiSelections'],
+      });
+      if (result.canceled || result.filePaths.length === 0) return null;
+
+      const audioService = libraryService!.getAudioService();
+      const imported: AudioTrack[] = [];
+      const rejected: string[] = [];
+      for (const filePath of result.filePaths) {
+        try {
+          imported.push(audioService.importAudioFile(filePath));
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Invalid audio file.';
+          rejected.push(`${path.basename(filePath)}: ${msg}`);
+        }
+      }
+      return { imported, rejected };
+    }),
+  );
+
+  ipcMain.handle('audio:importBuffer', (_event, payload: unknown) =>
+    wrapIpc(() => {
+      const { filename, bytes } = validateAudioBufferImport(payload);
+      return libraryService!.getAudioService().importAudioBuffer(filename, bytes);
+    }),
+  );
+
+  ipcMain.handle('audio:updateTrack', (_event, payload: unknown) =>
+    wrapIpc(() => {
+      const rawObj = typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : {};
+      const trackId = validateIdString(rawObj.trackId, 'audio track ID');
+      return libraryService!.getAudioService().updateTrack(trackId, rawObj.patch);
+    }),
+  );
+
+  ipcMain.handle('audio:deleteTrack', (_event, rawId: unknown) =>
+    wrapIpc(() => {
+      const trackId = validateIdString(rawId, 'audio track ID');
+      return libraryService!.getAudioService().deleteTrack(trackId);
+    }),
+  );
+
+  ipcMain.handle('audio:createPlaylist', (_event, rawName: unknown) =>
+    wrapIpc(() => {
+      const name = validateMediaPlaylistName(rawName);
+      return libraryService!.getAudioService().createPlaylist(name);
+    }),
+  );
+
+  ipcMain.handle('audio:renamePlaylist', (_event, payload: unknown) =>
+    wrapIpc(() => {
+      const rawObj = typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : {};
+      const playlistId = validateIdString(rawObj.playlistId, 'audio playlist ID');
+      const name = validateMediaPlaylistName(rawObj.name);
+      return libraryService!.getAudioService().renamePlaylist(playlistId, name);
+    }),
+  );
+
+  ipcMain.handle('audio:deletePlaylist', (_event, rawId: unknown) =>
+    wrapIpc(() => {
+      const playlistId = validateIdString(rawId, 'audio playlist ID');
+      return libraryService!.getAudioService().deletePlaylist(playlistId);
+    }),
+  );
+
+  ipcMain.handle('audio:addToPlaylist', (_event, payload: unknown) =>
+    wrapIpc(() => {
+      const rawObj = typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : {};
+      const playlistId = validateIdString(rawObj.playlistId, 'audio playlist ID');
+      const trackId = validateIdString(rawObj.trackId, 'audio track ID');
+      return libraryService!.getAudioService().addTrackToPlaylist(playlistId, trackId);
+    }),
+  );
+
+  ipcMain.handle('audio:removeFromPlaylist', (_event, payload: unknown) =>
+    wrapIpc(() => {
+      const rawObj = typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : {};
+      const playlistId = validateIdString(rawObj.playlistId, 'audio playlist ID');
+      const trackId = validateIdString(rawObj.trackId, 'audio track ID');
+      return libraryService!.getAudioService().removeTrackFromPlaylist(playlistId, trackId);
+    }),
+  );
+
+  ipcMain.handle('audio:reorderPlaylist', (_event, payload: unknown) =>
+    wrapIpc(() => {
+      const rawObj = typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : {};
+      const playlistId = validateIdString(rawObj.playlistId, 'audio playlist ID');
+      const trackIds = validateAudioTrackIdList(rawObj.trackIds);
+      return libraryService!.getAudioService().reorderPlaylistTracks(playlistId, trackIds);
+    }),
+  );
+
+  ipcMain.handle('audio:openFolder', () =>
+    wrapIpc(async () => {
+      const audioDir = libraryService!.getAudioDir();
+      fs.mkdirSync(audioDir, { recursive: true });
+      const errMsg = await shell.openPath(audioDir);
+      if (errMsg) {
+        throw new Error(`Could not open audio folder: ${errMsg}`);
+      }
+    }),
+  );
+
+  // ---- Stream / OBS Lower Thirds & NDI Readiness (Phase 6) ----
+
+  ipcMain.handle('stream:status', () => wrapIpc(() => streamServer!.getStatus()));
+
+  ipcMain.handle('stream:start', (_event, payload: unknown) =>
+    wrapIpc(async () => {
+      const rawObj = typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : {};
+      const currentSettings = libraryService!.getSettings();
+      const currentStream = currentSettings.streamServer ?? createDefaultStreamServerSettings();
+      const host = validateBindHost(rawObj.host, currentStream.host || '127.0.0.1');
+      const port = validatePort(rawObj.port, currentStream.port || DEFAULT_STREAM_PORT);
+      const status = await streamServer!.start({ host, port });
+      if (host !== currentStream.host || port !== currentStream.port) {
+        libraryService!.saveSettings({
+          ...currentSettings,
+          streamServer: {
+            ...currentStream,
+            host,
+            port: status.port,
+          },
+        });
+      }
+      return status;
+    }),
+  );
+
+  ipcMain.handle('stream:stop', () => wrapIpc(() => streamServer!.stop()));
+
+  ipcMain.handle('stream:refreshToken', () =>
+    wrapIpc(() => {
+      const currentSettings = libraryService!.getSettings();
+      const currentStream = currentSettings.streamServer ?? createDefaultStreamServerSettings();
+      const nextToken = crypto.randomBytes(24).toString('base64url');
+      libraryService!.saveSettings({
+        ...currentSettings,
+        streamServer: {
+          ...currentStream,
+          streamToken: nextToken,
+        },
+      });
+      return streamServer!.setToken(nextToken);
+    }),
+  );
+
+  ipcMain.handle('stream:openPreview', () =>
+    wrapIpc(async () => {
+      const status = streamServer!.getStatus();
+      if (!status.running) {
+        throw new Error('Stream server is not running. Start it in Broadcast → Stream Links first.');
+      }
+      const streamCfg = libraryService!.getSettings().streamServer;
+      const token = streamCfg?.streamToken || '';
+      const rawUrl = streamCfg?.localReadOnlyNoToken
+        ? `http://127.0.0.1:${status.port}/lower3rd`
+        : `http://127.0.0.1:${status.port}/lower3rd?token=${encodeURIComponent(token)}`;
+      const parsed = new URL(rawUrl);
+      if (
+        parsed.protocol !== 'http:' ||
+        parsed.hostname !== '127.0.0.1' ||
+        Number(parsed.port) !== status.port
+      ) {
+        throw new Error('Invalid local preview URL.');
+      }
+      await shell.openExternal(parsed.toString());
+    }),
+  );
+
+  ipcMain.handle('stream:publishState', (_event, payload: unknown) =>
+    wrapIpc(() => {
+      const rawObj = typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : {};
+      const nextLive =
+        rawObj.liveState !== undefined ? validateLiveStateInput(rawObj.liveState) : undefined;
+      if ('activeSpeakerCard' in rawObj) {
+        currentActiveSpeakerCard = validateActiveSpeakerCardInput(rawObj.activeSpeakerCard);
+      }
+      publishCurrentStreamPayload(nextLive, currentActiveSpeakerCard);
+    }),
+  );
+
+  ipcMain.handle('ndi:status', () => wrapIpc(() => detectNdiRuntime()));
 }
 
 const gotLock = app.requestSingleInstanceLock();
@@ -851,6 +1173,12 @@ if (!gotLock) {
       return serveCdmediaResponse(request.url, mediaDir, rangeHeader);
     });
 
+    // Register strict cdaudio:// local audio handler (blocks traversal, symlinks, includes CORS for Web Audio)
+    protocol.handle('cdaudio', (request) => {
+      const audioDir = libraryService!.getAudioDir();
+      return serveCdaudioResponse(request.url, audioDir, request);
+    });
+
     displayService = new DisplayService({
       preloadPath: getPreloadPath(),
       projectorHtmlPath: path.join(getDistDir(), 'projector.html'),
@@ -879,6 +1207,30 @@ if (!gotLock) {
     });
     ipadServer.broadcastLiveState(displayService.getLastLiveState());
 
+    const streamCfg = snapshot.settings.streamServer ?? createDefaultStreamServerSettings();
+    streamServer = new StreamServer({
+      webRootDir: getIpadWebDir(),
+      fontsAssetsDir: path.join(getDistDir(), 'assets'),
+      getStreamToken: () => libraryService!.getSettings().streamServer?.streamToken || '',
+      getLocalReadOnlyNoToken: () =>
+        Boolean(libraryService!.getSettings().streamServer?.localReadOnlyNoToken),
+      onStatusChanged: (status) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('stream:status-changed', status);
+        }
+      },
+    });
+    publishCurrentStreamPayload(displayService.getLastLiveState(), null);
+    try {
+      await streamServer.start({ host: streamCfg.host, port: streamCfg.port });
+    } catch {
+      try {
+        await streamServer.start({ host: streamCfg.host, port: 0 });
+      } catch {
+        // Keep app usable even if local socket bind is blocked
+      }
+    }
+
     const notifyDisplays = () => {
       if (mainWindow && !mainWindow.isDestroyed() && displayService) {
         mainWindow.webContents.send('display:changed', displayService.getDisplays());
@@ -900,10 +1252,12 @@ if (!gotLock) {
 
   app.on('before-quit', () => {
     void ipadServer?.stop();
+    void streamServer?.stop();
   });
 
   app.on('will-quit', () => {
     void ipadServer?.stop();
+    void streamServer?.stop();
   });
 
   app.on('window-all-closed', () => {

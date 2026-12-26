@@ -354,6 +354,7 @@ export const ProjectorWindow: React.FC = () => {
             media={shouldBlank || !lookAllowsMedia ? null : liveState?.backgroundMedia}
             transition={mediaTransition}
             forceMute={isPreview || output?.category === 'STAGE'}
+            audioDeviceId={settings?.audio?.mediaDeviceId}
             onMediaEnded={(ended) => {
               void getApi().notifyMediaEnded(ended.itemId, ended.revision);
             }}

@@ -1,5 +1,8 @@
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { validateAudioLibraryData } from '../../src/shared/audio';
+import { createDefaultStreamServerSettings } from '../../src/shared/lowerThirds';
 import {
   buildPassageCards,
   parseBibleReference,
@@ -53,6 +56,7 @@ import {
   parseAndValidateLibraryZip,
 } from '../../src/shared/zipHelper';
 import { writeFileAtomicSync } from './atomicFile';
+import { AudioService } from './audioService';
 import { readAndParseBibleFile, validateBibleTranslationJson } from './bibleParser';
 import {
   validateBibleImportInput,
@@ -86,6 +90,7 @@ export class LibraryService {
   private searchIndexData: SearchIndexData | null = null;
   private bibleCache = new Map<string, { mtimeMs: number; size: number; data: BibleTranslation }>();
   private mediaService: MediaService;
+  private audioService: AudioService;
   private lastAutoBackupAt = 0;
   private onLibraryPathChanged?: (newPath: string) => void;
 
@@ -93,10 +98,15 @@ export class LibraryService {
     this.libraryPath = path.resolve(options.libraryPath);
     this.onLibraryPathChanged = options.onLibraryPathChanged;
     this.mediaService = new MediaService(this.libraryPath);
+    this.audioService = new AudioService(this.libraryPath);
   }
 
   getMediaService(): MediaService {
     return this.mediaService;
+  }
+
+  getAudioService(): AudioService {
+    return this.audioService;
   }
 
   getMediaDir(): string {
@@ -105,6 +115,14 @@ export class LibraryService {
 
   getMediaLibraryPath(): string {
     return resolveInsideRoot(this.libraryPath, 'media-library.json');
+  }
+
+  getAudioDir(): string {
+    return resolveInsideRoot(this.libraryPath, 'audio');
+  }
+
+  getAudioLibraryPath(): string {
+    return resolveInsideRoot(this.libraryPath, 'audio-library.json');
   }
 
   getTemplatesPath(): string {
@@ -155,6 +173,7 @@ export class LibraryService {
     fs.mkdirSync(this.getBackupsDir(), { recursive: true });
     fs.mkdirSync(this.getCacheDir(), { recursive: true });
     fs.mkdirSync(this.getMediaDir(), { recursive: true });
+    fs.mkdirSync(this.getAudioDir(), { recursive: true });
 
     this.settings = this.loadOrCreateSettings();
     this.seedStarterSongsIfEmpty();
@@ -178,6 +197,7 @@ export class LibraryService {
     }
     this.libraryPath = resolved;
     this.mediaService = new MediaService(resolved);
+    this.audioService = new AudioService(resolved);
     this.searchIndexData = null;
     this.bibleCache.clear();
     this.lastAutoBackupAt = 0;
@@ -186,9 +206,27 @@ export class LibraryService {
     return snap;
   }
 
+  private generateStreamToken(): string {
+    return crypto.randomBytes(24).toString('base64url');
+  }
+
+  private ensureStreamToken(settings: AppSettings): AppSettings {
+    const stream = settings.streamServer ?? createDefaultStreamServerSettings();
+    if (stream.streamToken && stream.streamToken.trim().length >= 16) {
+      return { ...settings, streamServer: stream };
+    }
+    return {
+      ...settings,
+      streamServer: {
+        ...stream,
+        streamToken: this.generateStreamToken(),
+      },
+    };
+  }
+
   private loadOrCreateSettings(): AppSettings {
     const settingsFile = this.getSettingsPath();
-    const defaults = createDefaultSettings(this.libraryPath);
+    const defaults = this.ensureStreamToken(createDefaultSettings(this.libraryPath));
 
     if (!fs.existsSync(settingsFile)) {
       writeFileAtomicSync(settingsFile, JSON.stringify(defaults, null, 2));
@@ -197,11 +235,27 @@ export class LibraryService {
 
     try {
       const raw = JSON.parse(fs.readFileSync(settingsFile, 'utf8')) as unknown;
-      const validated = validateSettingsPatch(defaults, raw, { allowPinHash: true });
-      return {
+      const validated = validateSettingsPatch(defaults, raw, {
+        allowPinHash: true,
+        allowStreamToken: true,
+      });
+      const hadToken = Boolean(
+        typeof raw === 'object' &&
+          raw !== null &&
+          !Array.isArray(raw) &&
+          typeof (raw as Record<string, unknown>).streamServer === 'object' &&
+          (raw as Record<string, unknown>).streamServer !== null &&
+          typeof ((raw as Record<string, unknown>).streamServer as Record<string, unknown>).streamToken === 'string' &&
+          (((raw as Record<string, unknown>).streamServer as Record<string, unknown>).streamToken as string).trim().length >= 16,
+      );
+      const ensured = this.ensureStreamToken({
         ...validated,
         libraryPath: this.libraryPath,
-      };
+      });
+      if (!hadToken) {
+        writeFileAtomicSync(settingsFile, JSON.stringify(ensured, null, 2));
+      }
+      return ensured;
     } catch {
       // Back up unreadable settings file rather than silently destroying it
       const corruptPath = resolveInsideRoot(
@@ -744,6 +798,14 @@ export class LibraryService {
       });
     }
 
+    const audioCatalogPath = this.getAudioLibraryPath();
+    if (fs.existsSync(audioCatalogPath)) {
+      files.push({
+        path: 'audio-library.json',
+        content: fs.readFileSync(audioCatalogPath, 'utf8'),
+      });
+    }
+
     const settingsPath = this.getSettingsPath();
     if (fs.existsSync(settingsPath)) {
       let settingsContent = fs.readFileSync(settingsPath, 'utf8');
@@ -751,6 +813,13 @@ export class LibraryService {
         try {
           const parsed = JSON.parse(settingsContent) as Record<string, unknown>;
           delete parsed.ipadPinHash;
+          if (
+            parsed.streamServer &&
+            typeof parsed.streamServer === 'object' &&
+            !Array.isArray(parsed.streamServer)
+          ) {
+            delete (parsed.streamServer as Record<string, unknown>).streamToken;
+          }
           settingsContent = JSON.stringify(parsed, null, 2);
         } catch {
           // Keep original unreadable content unchanged
@@ -874,6 +943,7 @@ export class LibraryService {
     let templatesImported = 0;
     let mediaCatalogRestored = false;
     let stageStudioRestored = false;
+    let audioCatalogRestored = false;
     let settingsRestored = false;
     const warnings = [...validated.warnings];
 
@@ -957,6 +1027,18 @@ export class LibraryService {
         } catch {
           warnings.push('Skipped invalid stage-studio.json inside archive.');
         }
+      } else if (file.path === 'audio-library.json') {
+        try {
+          const parsedAudio = JSON.parse(file.content) as unknown;
+          const validatedAudio = validateAudioLibraryData(parsedAudio);
+          writeFileAtomicSync(
+            this.getAudioLibraryPath(),
+            JSON.stringify(validatedAudio, null, 2),
+          );
+          audioCatalogRestored = true;
+        } catch {
+          warnings.push('Skipped invalid audio-library.json inside archive.');
+        }
       } else if (file.path === 'settings.json') {
         try {
           const parsed = JSON.parse(file.content) as unknown;
@@ -964,14 +1046,23 @@ export class LibraryService {
           const isInternalRestore = safetyReason === 'pre-restore';
           const validated = validateSettingsPatch(defaults, parsed, {
             allowPinHash: isInternalRestore,
+            allowStreamToken: isInternalRestore,
           });
-          // Never let an external ZIP import or older pre-PIN backup silently wipe the active iPad PIN.
+          // Never let an external ZIP import or older pre-PIN backup silently wipe the active iPad PIN or Stream token.
           const preservedPinHash = isInternalRestore
             ? (this.settings.ipadPinHash ?? validated.ipadPinHash ?? null)
             : (this.settings.ipadPinHash ?? null);
+          const currentToken = this.settings.streamServer?.streamToken || '';
+          const restoredToken = isInternalRestore
+            ? (validated.streamServer?.streamToken || currentToken || this.generateStreamToken())
+            : (currentToken || this.generateStreamToken());
           this.saveSettings({
             ...validated,
             ipadPinHash: preservedPinHash,
+            streamServer: {
+              ...(validated.streamServer ?? defaults.streamServer!),
+              streamToken: restoredToken,
+            },
             libraryPath: this.libraryPath,
           });
           settingsRestored = true;
@@ -991,6 +1082,7 @@ export class LibraryService {
       templatesImported,
       mediaCatalogRestored,
       stageStudioRestored,
+      audioCatalogRestored,
       settingsRestored,
       safetyBackupFile: safety.filename,
       warnings,
@@ -1032,6 +1124,7 @@ export class LibraryService {
       templates: this.listTemplates(),
       mediaLibrary: this.mediaService.getLibrary(),
       stageStudio: this.getStageStudio(),
+      audioLibrary: this.audioService.getLibrary(),
     };
   }
 }

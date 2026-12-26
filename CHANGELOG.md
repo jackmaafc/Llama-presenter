@@ -4,6 +4,29 @@ All notable releases of **ChurchDesk** are documented in this file.
 
 ---
 
+## [v0.6.0] — Phase 6: Broadcast Lower Thirds, OBS Browser Source, NDI Readiness, Music Player & Audio Routing
+
+### Added
+- **Broadcast Lower Thirds & Speaker Name Cards (`Broadcast` workspace):**
+  - Live transparent-checkerboard preview (`LowerThirdPreview`) supporting **Live Output**, **Sample Song**, and **Sample Scripture** modes.
+  - 5 band styles (`clean-bar`, `glass-pill`, `accent-left`, `solid-strip`, `minimal-shadow`), 4 positions (`bottom-center`, `bottom-left`, `bottom-right`, `bottom-full`), bottom/side margins, font scale, alignment, max lines, transitions (`fade`, `cut`, `slide-up`), reference/chord toggles, plate opacity/radius/blur, and custom colors.
+  - Single-language English (`['en']`) default for Stream lower thirds, synced single-source-of-truth between the left rail **STR** column, Display Manager, and **Broadcast** language pills without affecting Audience or Stage.
+  - Reusable **Speaker Name Cards** with accent color, **Manual** or timed **Auto-Dismiss** (`5s`–`60s`), and instant **Show / Hide** live control.
+- **Transparent OBS / vMix / Ecamm Browser Source (`StreamServer` & `electron/web/lower3rd.*`):**
+  - Dedicated lightweight local HTTP + Server-Sent Events (SSE) server (`127.0.0.1:41710` by default) serving `/lower3rd` and `/stream` with native `rgba(0, 0, 0, 0)` transparency and bundled offline Noto Sans fonts (`Noto Sans`, `Noto Sans Tamil`, `Noto Sans Malayalam`, `Noto Sans Devanagari`).
+  - Zero `innerHTML` and strict CSP compliance in `lower3rd.js`, token-protected access (`?token=` / `Authorization: Bearer`) with immediate SSE revocation on **Refresh Stream Token**, live viewer count badge, and an optional **Local Read-Only Without Token** toggle restricted strictly to loopback (`127.0.0.1` / `::1`) sockets.
+- **Honest Cross-Platform NDI Runtime Readiness (`ndiService.ts` & `Broadcast → NDI Status`):**
+  - Read-only inspection of standard Windows (`NDI 6/5/4 Runtime`, `NDI 6 Tools`, `NDI_RUNTIME_DIR_V*`) and macOS (`/Library/NDI SDK for Apple/lib/macOS/libndi.dylib`, `/usr/local/lib/libndi.dylib`, `/opt/homebrew/lib/libndi.dylib`, `/Library/Application Support/NewTek/NDI/libndi.dylib`) paths with plain-language setup and macOS Syphon notes and zero unapproved runtime downloads or fake sender buttons.
+- **Docked Music Player & Playlists (`Right Rail → Music` tab & `cdaudio://`):**
+  - Dual-deck Web Audio engine (`audioEngine.ts`) with smooth crossfades/fade-outs (`0–5000 ms`), **Shuffle**, **Next / Loop / Stop** playback modes, per-track **Trim In / Trim Out** & volume, speaker **Duck** attenuation, scrub bar, and drag-and-drop / file-dialog import (`.mp3`, `.wav`, `.m4a`, `.aac`, `.ogg`, `.flac`) validated by magic-byte sniffing and served safely over `cdaudio://`.
+  - Playlist creation, renaming, deletion, track reordering, and automatic audio duration probing.
+- **Audio Output Routing (`Settings → Audio`):**
+  - Select **2**, **4**, **8**, or **16** output channels (clamped to hardware `maxChannelCount`), independent `setSinkId` output device routing for **Background Music**, **Video / Media Slide**, and **Preview / Inspector** (with graceful fallback), **Master Level** (`-60 dB` to `+6 dB`), **Audio Delay** (`0–500 ms`), and **Speaker Ducking** target attenuation.
+- **Shell, Clear Strip & Backup Security Integration:**
+  - Added `Broadcast` workspace button + live viewer badge in `TopBar`, `Stream` lower-third preview and `Audio` clear button in `RightOutputRail`, document-level drag/drop navigation guard, and `audio-library.json` persistence in rolling backups and ZIP export/import (stripping `streamToken` alongside `ipadPinHash` on external exports).
+
+---
+
 ## [v0.5.0] — Phase 5: Stage Display, Timers, Messages, Props, Audience Looks, Actions & Test Patterns
 
 ### Added

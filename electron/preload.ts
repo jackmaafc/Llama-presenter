@@ -1,133 +1,15 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type {
-  BibleFilePreview,
-  BibleImportRequest,
-  BiblePassage,
-  BiblePassageRef,
-  BibleSearchHit,
-  BibleSearchOptions,
-  BibleTranslation,
-  BibleTranslationSummary,
-} from '../src/shared/bible';
-import type {
-  MediaItem,
-  MediaLibraryData,
-  MediaPlaylist,
-} from '../src/shared/media';
-import type { StageStudioState } from '../src/shared/looksActions';
+import type { ChurchDeskApi } from '../src/shared/ipcApi';
 import type { SlideTemplate } from '../src/shared/templates';
 import type {
   AppSettings,
-  BackupEntry,
   DisplayInfo,
-  IpadExportResult,
-  IpadOfflineScope,
   IpadServerStatus,
-  IpadSetPinResult,
-  LibrarySnapshot,
   LiveState,
-  OperationResult,
-  Playlist,
-  SearchResult,
-  Song,
-  ZipImportReport,
+  StreamServerStatus,
 } from '../src/shared/types';
 
-export interface ChurchDeskApi {
-  getAppInfo(): Promise<OperationResult<{ version: string; platform: string; libraryPath: string }>>;
-  getSnapshot(): Promise<OperationResult<LibrarySnapshot>>;
-  getSong(songId: string): Promise<OperationResult<Song>>;
-  saveSong(song: Song, isNew?: boolean): Promise<OperationResult<Song>>;
-  deleteSong(songId: string): Promise<OperationResult<void>>;
-  searchSongs(query: string): Promise<OperationResult<SearchResult[]>>;
-  rebuildIndex(): Promise<OperationResult<{ builtAt: string; songCount: number }>>;
-  savePlaylist(playlist: Playlist): Promise<OperationResult<Playlist>>;
-  deletePlaylist(playlistId: string): Promise<OperationResult<void>>;
-  saveSettings(patch: Partial<AppSettings>): Promise<OperationResult<AppSettings>>;
-  openLibraryFolder(): Promise<OperationResult<void>>;
-  chooseLibraryFolder(): Promise<OperationResult<LibrarySnapshot | null>>;
-  exportLibraryZip(): Promise<OperationResult<string | null>>;
-  importLibraryZip(): Promise<OperationResult<ZipImportReport | null>>;
-  createBackup(): Promise<OperationResult<BackupEntry>>;
-  restoreBackup(filename: string): Promise<OperationResult<ZipImportReport>>;
-  openExternalSearch(query: string): Promise<OperationResult<void>>;
-  openExternalUrl(url: string): Promise<OperationResult<void>>;
-
-  // Bibles & Scripture (Phase 3)
-  listBibles(): Promise<OperationResult<BibleTranslationSummary[]>>;
-  getBible(bibleId: string): Promise<OperationResult<BibleTranslation>>;
-  lookupPassage(
-    ref: string,
-    translationIds: string[],
-  ): Promise<OperationResult<{ ref: BiblePassageRef; passage: BiblePassage } | null>>;
-  searchBible(
-    query: string,
-    options?: BibleSearchOptions,
-  ): Promise<OperationResult<BibleSearchHit[]>>;
-  chooseAndPreviewBibleFile(): Promise<OperationResult<BibleFilePreview | null>>;
-  importConfirmedBible(input: BibleImportRequest): Promise<OperationResult<BibleTranslationSummary>>;
-  deleteBible(bibleId: string): Promise<OperationResult<void>>;
-
-  // Slide Templates (Phase 4)
-  listTemplates(): Promise<OperationResult<SlideTemplate[]>>;
-  saveTemplate(template: SlideTemplate): Promise<OperationResult<SlideTemplate>>;
-  deleteTemplate(templateId: string): Promise<OperationResult<SlideTemplate[]>>;
-
-  // Media Library (Phase 4)
-  getMediaLibrary(): Promise<OperationResult<MediaLibraryData>>;
-  importMediaDialog(): Promise<OperationResult<{ imported: MediaItem[]; rejected: string[] } | null>>;
-  updateMediaItem(itemId: string, patch: Partial<MediaItem>): Promise<OperationResult<MediaItem>>;
-  deleteMediaItem(itemId: string): Promise<OperationResult<MediaLibraryData>>;
-  createMediaPlaylist(name: string): Promise<OperationResult<MediaPlaylist>>;
-  renameMediaPlaylist(playlistId: string, name: string): Promise<OperationResult<MediaPlaylist>>;
-  deleteMediaPlaylist(playlistId: string): Promise<OperationResult<MediaLibraryData>>;
-  addMediaToPlaylist(playlistId: string, itemId: string): Promise<OperationResult<MediaPlaylist>>;
-  removeMediaFromPlaylist(playlistId: string, itemId: string): Promise<OperationResult<MediaPlaylist>>;
-  cleanUpUnlinkedMedia(extraReferencedFilenames?: string[]): Promise<OperationResult<{ removedCount: number; removedFiles: string[]; freedBytes: number }>>;
-  openMediaFolder(): Promise<OperationResult<void>>;
-  notifyMediaEnded(itemId: string, revision: number): Promise<OperationResult<void>>;
-
-  // Stage Studio (Phase 5: timers, messages, props, looks, actions)
-  getStageStudio(): Promise<OperationResult<StageStudioState>>;
-  saveStageStudio(state: StageStudioState): Promise<OperationResult<StageStudioState>>;
-
-  // Displays & Live Output
-  getDisplays(): Promise<OperationResult<DisplayInfo[]>>;
-  getOpenOutputs(): Promise<OperationResult<string[]>>;
-  openOutputWindow(outputId: string, forcePreview?: boolean): Promise<OperationResult<void>>;
-  closeOutputWindow(outputId: string): Promise<OperationResult<void>>;
-  identifyScreens(): Promise<OperationResult<void>>;
-  dismissIdentifyScreens(): Promise<OperationResult<void>>;
-  publishLiveState(state: LiveState): Promise<OperationResult<void>>;
-  getLiveState(): Promise<OperationResult<LiveState>>;
-  getSettings(): Promise<OperationResult<AppSettings>>;
-
-  // iPad Chord View (Phase 2)
-  getIpadStatus(): Promise<OperationResult<IpadServerStatus>>;
-  startIpadServer(options?: { host?: string; port?: number }): Promise<OperationResult<IpadServerStatus>>;
-  stopIpadServer(): Promise<OperationResult<IpadServerStatus>>;
-  setIpadPin(options: { pin?: string; generateRandom?: boolean }): Promise<OperationResult<IpadSetPinResult>>;
-  clearIpadPin(): Promise<OperationResult<IpadSetPinResult>>;
-  exportChordPdf(options: {
-    scope: IpadOfflineScope;
-    songId?: string | null;
-    playlistId?: string | null;
-  }): Promise<OperationResult<IpadExportResult | null>>;
-  exportOfflineHtml(options: {
-    scope: IpadOfflineScope;
-    songId?: string | null;
-    playlistId?: string | null;
-  }): Promise<OperationResult<IpadExportResult | null>>;
-
-  // Events (unsubscribe returned)
-  onLiveStateUpdated(callback: (state: LiveState) => void): () => void;
-  onSettingsUpdated(callback: (settings: AppSettings) => void): () => void;
-  onTemplatesUpdated(callback: (templates: SlideTemplate[]) => void): () => void;
-  onOpenOutputsChanged(callback: (openIds: string[]) => void): () => void;
-  onDisplaysChanged(callback: (displays: DisplayInfo[]) => void): () => void;
-  onIpadStatusChanged(callback: (status: IpadServerStatus) => void): () => void;
-  onMediaEnded(callback: (payload: { itemId: string; revision: number }) => void): () => void;
-}
+export type { ChurchDeskApi };
 
 const api: ChurchDeskApi = {
   getAppInfo: () => ipcRenderer.invoke('app:info'),
@@ -196,6 +78,29 @@ const api: ChurchDeskApi = {
   exportChordPdf: (options) => ipcRenderer.invoke('ipad:exportPdf', options),
   exportOfflineHtml: (options) => ipcRenderer.invoke('ipad:exportOfflineHtml', options),
 
+  // Audio Library & Playlists (Phase 6)
+  getAudioLibrary: () => ipcRenderer.invoke('audio:getLibrary'),
+  importAudioDialog: () => ipcRenderer.invoke('audio:importDialog'),
+  importAudioBuffer: (input) => ipcRenderer.invoke('audio:importBuffer', input),
+  updateAudioTrack: (trackId, patch) => ipcRenderer.invoke('audio:updateTrack', { trackId, patch }),
+  deleteAudioTrack: (trackId) => ipcRenderer.invoke('audio:deleteTrack', trackId),
+  createAudioPlaylist: (name) => ipcRenderer.invoke('audio:createPlaylist', name),
+  renameAudioPlaylist: (playlistId, name) => ipcRenderer.invoke('audio:renamePlaylist', { playlistId, name }),
+  deleteAudioPlaylist: (playlistId) => ipcRenderer.invoke('audio:deletePlaylist', playlistId),
+  addAudioToPlaylist: (playlistId, trackId) => ipcRenderer.invoke('audio:addToPlaylist', { playlistId, trackId }),
+  removeAudioFromPlaylist: (playlistId, trackId) => ipcRenderer.invoke('audio:removeFromPlaylist', { playlistId, trackId }),
+  reorderAudioPlaylist: (playlistId, trackIds) => ipcRenderer.invoke('audio:reorderPlaylist', { playlistId, trackIds }),
+  openAudioFolder: () => ipcRenderer.invoke('audio:openFolder'),
+
+  // Stream / OBS Lower Thirds & NDI Readiness (Phase 6)
+  getStreamStatus: () => ipcRenderer.invoke('stream:status'),
+  startStreamServer: (options) => ipcRenderer.invoke('stream:start', options),
+  stopStreamServer: () => ipcRenderer.invoke('stream:stop'),
+  refreshStreamToken: () => ipcRenderer.invoke('stream:refreshToken'),
+  openStreamPreview: () => ipcRenderer.invoke('stream:openPreview'),
+  publishStreamState: (input) => ipcRenderer.invoke('stream:publishState', input),
+  getNdiStatus: () => ipcRenderer.invoke('ndi:status'),
+
   onLiveStateUpdated: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, state: LiveState) => callback(state);
     ipcRenderer.on('live:state-updated', listener);
@@ -225,6 +130,11 @@ const api: ChurchDeskApi = {
     const listener = (_event: Electron.IpcRendererEvent, status: IpadServerStatus) => callback(status);
     ipcRenderer.on('ipad:status-changed', listener);
     return () => ipcRenderer.removeListener('ipad:status-changed', listener);
+  },
+  onStreamStatusChanged: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, status: StreamServerStatus) => callback(status);
+    ipcRenderer.on('stream:status-changed', listener);
+    return () => ipcRenderer.removeListener('stream:status-changed', listener);
   },
   onMediaEnded: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, payload: { itemId: string; revision: number }) =>

@@ -1,3 +1,10 @@
+import { createDefaultAudioRoutingSettings } from './audio';
+import {
+  createDefaultLowerThirdConfig,
+  createDefaultSpeakerCards,
+  createDefaultStreamServerSettings,
+  DEFAULT_STREAM_PORT,
+} from './lowerThirds';
 import {
   DEFAULT_LYRIC_TRANSITION,
   DEFAULT_MEDIA_TRANSITION,
@@ -5,10 +12,11 @@ import {
 } from './transitions';
 import type { AppSettings, LanguagePack, OutputConfig, SongGroup } from './types';
 
-export const APP_VERSION = '0.5.0';
+export const APP_VERSION = '0.6.0';
 export const SCHEMA_VERSION = 1;
 export const MAX_BACKUPS_DEFAULT = 10;
 export const DEFAULT_IPAD_PORT = 41700;
+export { DEFAULT_STREAM_PORT };
 
 export const SECTION_TYPES = [
   'verse',
@@ -141,6 +149,10 @@ export function createDefaultSettings(libraryPath: string): AppSettings {
     transitionFavorites: DEFAULT_TRANSITION_FAVORITES.map((f) => ({ ...f })),
     mediaTrayCollapsed: false,
     mediaCardSize: 160,
+    lowerThird: createDefaultLowerThirdConfig(),
+    speakerCards: createDefaultSpeakerCards(),
+    streamServer: createDefaultStreamServerSettings(),
+    audio: createDefaultAudioRoutingSettings(),
   };
 }
 

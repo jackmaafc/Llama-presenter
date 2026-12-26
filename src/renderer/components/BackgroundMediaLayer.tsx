@@ -5,12 +5,15 @@ import {
   transitionToCssEasing,
   type TransitionSettings,
 } from '@shared/transitions';
+import { applyMediaSinkId } from '../audio/audioEngine';
 
 interface BackgroundMediaLayerProps {
   media: MediaBackgroundState | null | undefined;
   transition?: TransitionSettings;
   /** When true, always mutes video audio (used in mini preview & preview windows) */
   forceMute?: boolean;
+  /** Optional audio output sink deviceId from Settings -> Audio (applied when unmuted) */
+  audioDeviceId?: string;
   className?: string;
   /** Fired once per revision when a video with playback === 'next' finishes or reaches trimEndSec */
   onMediaEnded?: (media: MediaBackgroundState) => void;
@@ -37,10 +40,16 @@ function mediaKey(media: MediaBackgroundState | null | undefined): string {
 interface SingleMediaSurfaceProps {
   media: MediaBackgroundState;
   forceMute: boolean;
+  audioDeviceId?: string;
   onMediaEnded?: (media: MediaBackgroundState) => void;
 }
 
-const SingleMediaSurface: React.FC<SingleMediaSurfaceProps> = ({ media, forceMute, onMediaEnded }) => {
+const SingleMediaSurface: React.FC<SingleMediaSurfaceProps> = ({
+  media,
+  forceMute,
+  audioDeviceId,
+  onMediaEnded,
+}) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const bgVideoRef = useRef<HTMLVideoElement | null>(null);
   const endedFiredForRef = useRef<string>('');
@@ -62,6 +71,9 @@ const SingleMediaSurface: React.FC<SingleMediaSurfaceProps> = ({ media, forceMut
     v.playbackRate = rate;
     v.muted = forceMute || media.muted;
     v.volume = forceMute || media.muted ? 0 : Math.max(0, Math.min(1, media.volume ?? 0.5));
+    if (!forceMute && !media.muted) {
+      void applyMediaSinkId(v, audioDeviceId);
+    }
 
     const start = Math.max(0, media.trimStartSec || 0);
     const handleLoaded = () => {
@@ -129,6 +141,7 @@ const SingleMediaSurface: React.FC<SingleMediaSurfaceProps> = ({ media, forceMut
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
+    audioDeviceId,
     forceMute,
     media.kind,
     media.muted,
@@ -268,6 +281,7 @@ export const BackgroundMediaLayer: React.FC<BackgroundMediaLayerProps> = ({
   media,
   transition = DEFAULT_MEDIA_TRANSITION,
   forceMute = false,
+  audioDeviceId,
   className = '',
   onMediaEnded,
 }) => {
@@ -338,7 +352,12 @@ export const BackgroundMediaLayer: React.FC<BackgroundMediaLayerProps> = ({
           key={`enter-${mediaKey(active)}-${animSeq}`}
           className={`cd-tr-slot ${!isCut && animSeq > 0 ? `cd-tr-enter cd-tr-${transition.preset}` : ''}`}
         >
-          <SingleMediaSurface media={active} forceMute={forceMute} onMediaEnded={onMediaEnded} />
+          <SingleMediaSurface
+            media={active}
+            forceMute={forceMute}
+            audioDeviceId={audioDeviceId}
+            onMediaEnded={onMediaEnded}
+          />
         </div>
       )}
     </div>

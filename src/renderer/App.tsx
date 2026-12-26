@@ -1,5 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  createDefaultAudioRoutingSettings,
+  createEmptyAudioLibrary,
+  type AudioLibraryData,
+  type AudioRoutingSettings,
+} from '@shared/audio';
+import {
   formatBibleRefLabel,
   mergeVerseCards,
   splitVerseCard,
@@ -20,6 +26,18 @@ import {
   type StageStudioState,
   type TestPatternType,
 } from '@shared/looksActions';
+import {
+  createDefaultLowerThirdConfig,
+  DEFAULT_STREAM_PORT,
+  isSpeakerCardExpired,
+  toActiveSpeakerCard,
+  validateLowerThirdConfig,
+  type ActiveSpeakerCardState,
+  type LowerThirdConfig,
+  type NdiRuntimeStatus,
+  type SpeakerCardItem,
+  type StreamServerSettings,
+} from '@shared/lowerThirds';
 import {
   pruneExpiredOverlays,
   toActiveMessage,
@@ -70,10 +88,13 @@ import type {
   Song,
   SongSlide,
   SongSummary,
+  StreamServerStatus,
 } from '@shared/types';
+import { audioEngine, type AudioEngineSnapshot } from './audio/audioEngine';
 import { ActionEditorModal } from './components/ActionEditorModal';
 import { BibleBrowseModal } from './components/BibleBrowseModal';
 import { BibleImportModal } from './components/BibleImportModal';
+import { BroadcastView } from './components/BroadcastView';
 import { DisplayModal } from './components/DisplayModal';
 import { IpadChordModal } from './components/IpadChordModal';
 import { LeftRail } from './components/LeftRail';
@@ -148,6 +169,20 @@ const INITIAL_IPAD_STATUS: IpadServerStatus = {
   lastError: null,
 };
 
+const INITIAL_STREAM_STATUS: StreamServerStatus = {
+  running: false,
+  host: '127.0.0.1',
+  port: DEFAULT_STREAM_PORT,
+  urlLower3rd: null,
+  urlStream: null,
+  urlNoTokenLower3rd: null,
+  connectedClients: 0,
+  hasToken: false,
+  localReadOnlyNoToken: false,
+  interfaces: [],
+  lastError: null,
+};
+
 interface ToastState {
   message: string;
   kind: 'info' | 'success' | 'error';
@@ -217,6 +252,17 @@ export const App: React.FC = () => {
   activeTestPatternsRef.current = activeTestPatterns;
   const studioSaveTimerRef = useRef<number | null>(null);
 
+  // Phase 6: Broadcast Lower Thirds, Speaker Cards, Stream Links, NDI Readiness, Music & Audio Routing
+  const [audioLibrary, setAudioLibrary] = useState<AudioLibraryData>(() => createEmptyAudioLibrary());
+  const [audioSnapshot, setAudioSnapshot] = useState<AudioEngineSnapshot>(() =>
+    audioEngine.getSnapshot(),
+  );
+  const [streamStatus, setStreamStatus] = useState<StreamServerStatus>(INITIAL_STREAM_STATUS);
+  const [ndiStatus, setNdiStatus] = useState<NdiRuntimeStatus | null>(null);
+  const [activeSpeakerCard, setActiveSpeakerCard] = useState<ActiveSpeakerCardState | null>(null);
+  const activeSpeakerCardRef = useRef<ActiveSpeakerCardState | null>(activeSpeakerCard);
+  activeSpeakerCardRef.current = activeSpeakerCard;
+
   // Modals
   const [songEditorState, setSongEditorState] = useState<{
     mode: 'new' | 'edit' | 'quick-import';
@@ -263,6 +309,7 @@ export const App: React.FC = () => {
     templates?: SlideTemplate[];
     mediaLibrary?: MediaLibraryData;
     stageStudio?: StageStudioState;
+    audioLibrary?: AudioLibraryData;
   }) => {
     setSettings(snap.settings);
     setSongs(snap.songs);
@@ -280,6 +327,10 @@ export const App: React.FC = () => {
       studioStateRef.current = snap.stageStudio;
       setStudioState(snap.stageStudio);
     }
+    if (snap.audioLibrary) {
+      setAudioLibrary(snap.audioLibrary);
+    }
+    audioEngine.updateRouting(snap.settings.audio ?? createDefaultAudioRoutingSettings());
     if (Array.isArray(snap.bibles)) {
       setBibles(snap.bibles);
       setSelectedTranslationId((prev) => {
@@ -344,16 +395,24 @@ export const App: React.FC = () => {
     const init = async () => {
       try {
         const api = getApi();
-        const [snapRes, dispRes, openRes, searchRes, ipadRes] = await Promise.all([
+        const [snapRes, dispRes, openRes, searchRes, ipadRes, streamRes, ndiRes] = await Promise.all([
           api.getSnapshot(),
           api.getDisplays(),
           api.getOpenOutputs(),
           api.searchSongs(''),
           api.getIpadStatus(),
+          api.getStreamStatus(),
+          api.getNdiStatus(),
         ]);
         if (!mounted) return;
         if (snapRes.ok && snapRes.data) {
           applySnapshot(snapRes.data);
+          if (!snapRes.data.audioLibrary) {
+            const audioRes = await api.getAudioLibrary();
+            if (mounted && audioRes.ok && audioRes.data) {
+              setAudioLibrary(audioRes.data);
+            }
+          }
           if (snapRes.data.songs.length > 0) {
             const firstSongRes = await api.getSong(snapRes.data.songs[0].id);
             if (mounted && firstSongRes.ok && firstSongRes.data) {
@@ -373,6 +432,8 @@ export const App: React.FC = () => {
         if (openRes.ok && openRes.data) setOpenOutputIds(openRes.data);
         if (searchRes.ok && searchRes.data) setSearchResults(searchRes.data);
         if (ipadRes.ok && ipadRes.data) setIpadStatus(ipadRes.data);
+        if (streamRes.ok && streamRes.data) setStreamStatus(streamRes.data);
+        if (ndiRes.ok && ndiRes.data) setNdiStatus(ndiRes.data);
       } catch (err) {
         if (mounted) {
           showToast(err instanceof Error ? err.message : 'Failed to start ChurchDesk.', 'error');
@@ -383,27 +444,51 @@ export const App: React.FC = () => {
     };
     void init();
 
+    const unsubAudio = audioEngine.subscribe(setAudioSnapshot);
     let unsubOpen: (() => void) | undefined;
     let unsubDisplays: (() => void) | undefined;
     let unsubIpad: (() => void) | undefined;
+    let unsubStream: (() => void) | undefined;
     try {
       const api = getApi();
       unsubOpen = api.onOpenOutputsChanged((ids) => setOpenOutputIds(ids));
       unsubDisplays = api.onDisplaysChanged((next) => setDisplays(next));
       unsubIpad = api.onIpadStatusChanged((next) => setIpadStatus(next));
+      unsubStream = api.onStreamStatusChanged((next) => setStreamStatus(next));
     } catch {
       // Non-Electron preview fallback
     }
 
     return () => {
       mounted = false;
+      unsubAudio();
       unsubOpen?.();
       unsubDisplays?.();
       unsubIpad?.();
+      unsubStream?.();
       if (toastTimer.current) window.clearTimeout(toastTimer.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Document-level drag/drop guard so dropping audio files outside MusicDockPanel never navigates Electron
+  useEffect(() => {
+    const preventNav = (e: DragEvent) => {
+      e.preventDefault();
+    };
+    window.addEventListener('dragover', preventNav);
+    window.addEventListener('drop', preventNav);
+    return () => {
+      window.removeEventListener('dragover', preventNav);
+      window.removeEventListener('drop', preventNav);
+    };
+  }, []);
+
+  // Keep AudioEngine routing synchronized with persisted settings
+  useEffect(() => {
+    if (!settings) return;
+    audioEngine.updateRouting(settings.audio ?? createDefaultAudioRoutingSettings());
+  }, [settings]);
 
   // Live search whenever query changes
   useEffect(() => {
@@ -521,7 +606,7 @@ export const App: React.FC = () => {
     [persistStudioState, publishLive],
   );
 
-  // 1-second clock + timer tick + auto-dismiss expired messages/props
+  // 1-second clock + timer tick + auto-dismiss expired messages/props/speaker card + Stream sync
   useEffect(() => {
     const interval = window.setInterval(() => {
       const now = Date.now();
@@ -529,6 +614,7 @@ export const App: React.FC = () => {
 
       const s = studioStateRef.current;
       let shouldPublish = false;
+      let speakerExpired = false;
       let nextStudio = s;
       let nextMsgs = activeMessagesRef.current;
       let nextProps = activePropsRef.current;
@@ -563,11 +649,34 @@ export const App: React.FC = () => {
         shouldPublish = true;
       }
 
+      if (activeSpeakerCardRef.current && isSpeakerCardExpired(activeSpeakerCardRef.current, now)) {
+        activeSpeakerCardRef.current = null;
+        setActiveSpeakerCard(null);
+        speakerExpired = true;
+      }
+
+      const hasStreamOverlays =
+        nextMsgs.some((m) => m.targetCategories.includes('STREAM')) ||
+        nextProps.some((p) => p.targetCategories.includes('STREAM'));
+
       if (shouldPublish) {
-        void publishLive(
-          { ...liveStateRef.current, updatedAt: now },
-          { studio: nextStudio, activeMessages: nextMsgs, activeProps: nextProps },
-        );
+        const updatedLive = { ...liveStateRef.current, updatedAt: now };
+        void publishLive(updatedLive, {
+          studio: nextStudio,
+          activeMessages: nextMsgs,
+          activeProps: nextProps,
+        });
+        if (speakerExpired) {
+          void getApi().publishStreamState({
+            liveState: updatedLive,
+            activeSpeakerCard: null,
+          });
+        }
+      } else if (speakerExpired || hasStreamOverlays) {
+        void getApi().publishStreamState({
+          liveState: { ...liveStateRef.current, updatedAt: now },
+          activeSpeakerCard: activeSpeakerCardRef.current,
+        });
       }
     }, 1000);
 
@@ -752,40 +861,71 @@ export const App: React.FC = () => {
 
   const handleSaveSettingsPatch = useCallback(
     async (patch: Partial<AppSettings>) => {
-      const res = await getApi().saveSettings(patch);
+      let effectivePatch = patch;
+      if (patch.outputs && !patch.lowerThird && settings) {
+        const prevStream = settings.outputs.find((o) => o.category === 'STREAM');
+        const nextStream = patch.outputs.find((o) => o.category === 'STREAM');
+        if (
+          nextStream &&
+          (!prevStream ||
+            prevStream.languages.join(',') !== nextStream.languages.join(','))
+        ) {
+          const baseLt = settings.lowerThird ?? createDefaultLowerThirdConfig();
+          const syncedLangs =
+            nextStream.languages.length > 0 ? [...nextStream.languages] : ['en'];
+          effectivePatch = {
+            ...patch,
+            lowerThird: { ...baseLt, languages: syncedLangs },
+          };
+        }
+      }
+      const res = await getApi().saveSettings(effectivePatch);
       if (res.ok && res.data) {
         setSettings(res.data);
+        void getApi().publishStreamState({
+          liveState: liveStateRef.current,
+          activeSpeakerCard: activeSpeakerCardRef.current,
+        });
       } else {
         showToast(res.error || 'Could not save settings.', 'error');
       }
     },
-    [showToast],
+    [settings, showToast],
   );
+
+  const handleClearAudio = useCallback(() => {
+    audioEngine.clearAudio();
+  }, []);
 
   const handleClearEverything = useCallback(() => {
     const cur = liveStateRef.current;
     activeMessagesRef.current = [];
     activePropsRef.current = [];
+    activeSpeakerCardRef.current = null;
     setActiveMessages([]);
     setActiveProps([]);
-    void publishLive(
-      {
-        ...cur,
-        activeSlideIndex: null,
-        slide: null,
-        nextSlide: null,
-        cleared: true,
-        backgroundMedia: null,
-        mediaTransition: globalMediaTransition,
-        updatedAt: Date.now(),
-      },
-      { activeMessages: [], activeProps: [] },
-    );
+    setActiveSpeakerCard(null);
+    audioEngine.clearAudio();
+    const clearedState: LiveState = {
+      ...cur,
+      activeSlideIndex: null,
+      slide: null,
+      nextSlide: null,
+      cleared: true,
+      backgroundMedia: null,
+      mediaTransition: globalMediaTransition,
+      updatedAt: Date.now(),
+    };
+    void publishLive(clearedState, { activeMessages: [], activeProps: [] });
+    void getApi().publishStreamState({
+      liveState: clearedState,
+      activeSpeakerCard: null,
+    });
     if (settings) {
       const blankedOutputs = settings.outputs.map((o) => ({ ...o, blanked: true }));
       void handleSaveSettingsPatch({ outputs: blankedOutputs });
     }
-    showToast('All screens cleared (lyrics, media, messages & props).', 'info');
+    showToast('All screens & audio cleared (lyrics, media, audio, speaker card, messages & props).', 'info');
   }, [globalMediaTransition, handleSaveSettingsPatch, publishLive, settings, showToast]);
 
   const handleToggleBlankOutput = useCallback(
@@ -802,15 +942,30 @@ export const App: React.FC = () => {
   const handleToggleLanguageForOutput = useCallback(
     (outputId: string, langCode: string) => {
       if (!settings) return;
+      const primaryStream = settings.outputs.find((o) => o.category === 'STREAM');
+      let updatedStreamLanguages: string[] | null = null;
+
       const next = settings.outputs.map((o) => {
         if (o.id !== outputId) return o;
         const has = o.languages.includes(langCode);
         const languages = has
           ? o.languages.filter((c) => c !== langCode)
           : [...o.languages, langCode];
+        if (primaryStream && o.id === primaryStream.id) {
+          updatedStreamLanguages = languages.length > 0 ? [...languages] : ['en'];
+        }
         return { ...o, languages };
       });
-      void handleSaveSettingsPatch({ outputs: next });
+
+      if (updatedStreamLanguages) {
+        const baseLt = settings.lowerThird ?? createDefaultLowerThirdConfig();
+        void handleSaveSettingsPatch({
+          outputs: next,
+          lowerThird: { ...baseLt, languages: updatedStreamLanguages },
+        });
+      } else {
+        void handleSaveSettingsPatch({ outputs: next });
+      }
     },
     [handleSaveSettingsPatch, settings],
   );
@@ -1570,18 +1725,22 @@ export const App: React.FC = () => {
       activeMessagesRef.current = [];
       activePropsRef.current = [];
       activeTestPatternsRef.current = {};
+      activeSpeakerCardRef.current = null;
       setActiveMessages([]);
       setActiveProps([]);
       setActiveTestPatterns({});
-      await publishLive(
-        { ...INITIAL_LIVE_STATE, updatedAt: Date.now() },
-        {
-          studio: res.data.stageStudio,
-          activeMessages: [],
-          activeProps: [],
-          activeTestPatterns: {},
-        },
-      );
+      setActiveSpeakerCard(null);
+      audioEngine.clearAudio();
+      const freshLive: LiveState = { ...INITIAL_LIVE_STATE, updatedAt: Date.now() };
+      await publishLive(freshLive, {
+        studio: res.data.stageStudio,
+        activeMessages: [],
+        activeProps: [],
+        activeTestPatterns: {},
+      });
+      await getApi().publishStreamState({ liveState: freshLive, activeSpeakerCard: null });
+      const streamRes = await getApi().getStreamStatus();
+      if (streamRes.ok && streamRes.data) setStreamStatus(streamRes.data);
       if (res.data.songs.length > 0) {
         const firstSongRes = await getApi().getSong(res.data.songs[0].id);
         setSelectedSong(firstSongRes.ok && firstSongRes.data ? firstSongRes.data : null);
@@ -1620,6 +1779,8 @@ export const App: React.FC = () => {
     const res = await getApi().importLibraryZip();
     if (res.ok && res.data) {
       await refreshSnapshot(null);
+      const streamRes = await getApi().getStreamStatus();
+      if (streamRes.ok && streamRes.data) setStreamStatus(streamRes.data);
       const biblePart = res.data.biblesImported ? `, ${res.data.biblesImported} Bible(s)` : '';
       showToast(
         `Imported ${res.data.songsImported} song(s), ${res.data.playlistsImported} playlist(s)${biblePart}. Safety backup saved.`,
@@ -1644,6 +1805,8 @@ export const App: React.FC = () => {
     const res = await getApi().restoreBackup(filename);
     if (res.ok && res.data) {
       await refreshSnapshot(null);
+      const streamRes = await getApi().getStreamStatus();
+      if (streamRes.ok && streamRes.data) setStreamStatus(streamRes.data);
       showToast(
         `Restored ${res.data.songsImported} song(s). Safety backup created first.`,
         'success',
@@ -2139,6 +2302,7 @@ export const App: React.FC = () => {
   const handleRunAction = useCallback(
     (action: ActionItem) => {
       const now = Date.now();
+      const hasClearAll = action.steps.some((s) => s.type === 'clear-all');
       const result = executeActionSteps({
         action,
         studioState: studioStateRef.current,
@@ -2152,22 +2316,29 @@ export const App: React.FC = () => {
       setActiveMessages(result.nextActiveMessages);
       setActiveProps(result.nextActiveProps);
 
+      if (hasClearAll) {
+        activeSpeakerCardRef.current = null;
+        setActiveSpeakerCard(null);
+        audioEngine.clearAudio();
+      }
+
       const cur = liveStateRef.current;
-      void publishLive(
-        {
-          ...cur,
-          ...(result.clearLyrics
-            ? { activeSlideIndex: null, slide: null, nextSlide: null, cleared: true }
-            : {}),
-          ...(result.clearMedia ? { backgroundMedia: null } : {}),
-          updatedAt: now,
-        },
-        {
-          studio: result.nextStudio,
-          activeMessages: result.nextActiveMessages,
-          activeProps: result.nextActiveProps,
-        },
-      );
+      const nextLive: LiveState = {
+        ...cur,
+        ...(result.clearLyrics
+          ? { activeSlideIndex: null, slide: null, nextSlide: null, cleared: true }
+          : {}),
+        ...(result.clearMedia ? { backgroundMedia: null } : {}),
+        updatedAt: now,
+      };
+      void publishLive(nextLive, {
+        studio: result.nextStudio,
+        activeMessages: result.nextActiveMessages,
+        activeProps: result.nextActiveProps,
+      });
+      if (hasClearAll) {
+        void getApi().publishStreamState({ liveState: nextLive, activeSpeakerCard: null });
+      }
       showToast(`Ran action "${action.name}".`, 'info');
     },
     [persistStudioState, publishLive, showToast],
@@ -2222,6 +2393,161 @@ export const App: React.FC = () => {
     [settings?.outputs, syncLiveStudioOnly],
   );
 
+  // ---- Phase 6: Broadcast Lower Thirds, Speaker Cards, Stream Links, NDI & Audio ----
+
+  const handleUpdateLowerThird = useCallback(
+    (nextLt: LowerThirdConfig) => {
+      if (!settings) return;
+      const validated = validateLowerThirdConfig(nextLt, settings.lowerThird);
+      const primaryStream = settings.outputs.find((o) => o.category === 'STREAM');
+      if (
+        primaryStream &&
+        primaryStream.languages.join(',') !== validated.languages.join(',')
+      ) {
+        const nextOutputs = settings.outputs.map((o) =>
+          o.id === primaryStream.id ? { ...o, languages: [...validated.languages] } : o,
+        );
+        void handleSaveSettingsPatch({ lowerThird: validated, outputs: nextOutputs });
+      } else {
+        void handleSaveSettingsPatch({ lowerThird: validated });
+      }
+    },
+    [handleSaveSettingsPatch, settings],
+  );
+
+  const handleToggleStreamLanguage = useCallback(
+    (langCode: string) => {
+      if (!settings) return;
+      const currentLt = settings.lowerThird ?? createDefaultLowerThirdConfig();
+      const has = currentLt.languages.includes(langCode);
+      const nextRaw = has
+        ? currentLt.languages.filter((c) => c !== langCode)
+        : [...currentLt.languages, langCode];
+      const nextLangs = nextRaw.length > 0 ? nextRaw : ['en'];
+      const nextLt: LowerThirdConfig = { ...currentLt, languages: nextLangs };
+      const primaryStream = settings.outputs.find((o) => o.category === 'STREAM');
+      if (primaryStream) {
+        const nextOutputs = settings.outputs.map((o) =>
+          o.id === primaryStream.id ? { ...o, languages: [...nextLangs] } : o,
+        );
+        void handleSaveSettingsPatch({ lowerThird: nextLt, outputs: nextOutputs });
+      } else {
+        void handleSaveSettingsPatch({ lowerThird: nextLt });
+      }
+    },
+    [handleSaveSettingsPatch, settings],
+  );
+
+  const handleUpdateSpeakerCards = useCallback(
+    (nextCards: SpeakerCardItem[]) => {
+      void handleSaveSettingsPatch({ speakerCards: nextCards });
+    },
+    [handleSaveSettingsPatch],
+  );
+
+  const handleShowSpeakerCard = useCallback((card: SpeakerCardItem) => {
+    const active = toActiveSpeakerCard(card, Date.now());
+    activeSpeakerCardRef.current = active;
+    setActiveSpeakerCard(active);
+    void getApi().publishStreamState({
+      liveState: liveStateRef.current,
+      activeSpeakerCard: active,
+    });
+  }, []);
+
+  const handleHideSpeakerCard = useCallback(() => {
+    activeSpeakerCardRef.current = null;
+    setActiveSpeakerCard(null);
+    void getApi().publishStreamState({
+      liveState: liveStateRef.current,
+      activeSpeakerCard: null,
+    });
+  }, []);
+
+  const handleSaveStreamServerSettings = useCallback(
+    (patch: Partial<StreamServerSettings>) => {
+      if (!settings) return;
+      const current = settings.streamServer ?? {
+        port: DEFAULT_STREAM_PORT,
+        host: '127.0.0.1',
+        streamToken: '',
+        localReadOnlyNoToken: false,
+      };
+      void handleSaveSettingsPatch({
+        streamServer: { ...current, ...patch },
+      });
+    },
+    [handleSaveSettingsPatch, settings],
+  );
+
+  const handleRefreshStreamStatus = useCallback(async () => {
+    const res = await getApi().getStreamStatus();
+    if (res.ok && res.data) {
+      setStreamStatus(res.data);
+    }
+  }, []);
+
+  const handleStartStreamServer = useCallback(
+    async (host: string, port: number) => {
+      const res = await getApi().startStreamServer({ host, port });
+      if (res.ok && res.data) {
+        setStreamStatus(res.data);
+        showToast(
+          `Stream Server running on ${res.data.host}:${res.data.port}`,
+          'success',
+        );
+      } else {
+        showToast(res.error || 'Could not start Stream Server.', 'error');
+      }
+    },
+    [showToast],
+  );
+
+  const handleStopStreamServer = useCallback(async () => {
+    const res = await getApi().stopStreamServer();
+    if (res.ok && res.data) {
+      setStreamStatus(res.data);
+      showToast('Stream Server stopped.', 'info');
+    } else {
+      showToast(res.error || 'Could not stop Stream Server.', 'error');
+    }
+  }, [showToast]);
+
+  const handleRefreshStreamToken = useCallback(async () => {
+    const res = await getApi().refreshStreamToken();
+    if (res.ok && res.data) {
+      setStreamStatus(res.data);
+      showToast('Stream token refreshed. Update your OBS / vMix URLs.', 'info');
+    } else {
+      showToast(res.error || 'Could not refresh Stream token.', 'error');
+    }
+  }, [showToast]);
+
+  const handleOpenStreamPreview = useCallback(async () => {
+    const res = await getApi().openStreamPreview();
+    if (!res.ok) {
+      showToast(res.error || 'Could not open Stream preview in browser.', 'error');
+    }
+  }, [showToast]);
+
+  const handleRefreshNdiStatus = useCallback(async () => {
+    const res = await getApi().getNdiStatus();
+    if (res.ok && res.data) {
+      setNdiStatus(res.data);
+    } else {
+      showToast(res.error || 'Could not inspect NDI runtime status.', 'error');
+    }
+  }, [showToast]);
+
+  const handleUpdateAudioSettings = useCallback(
+    (patch: Partial<AudioRoutingSettings>) => {
+      if (!settings) return;
+      const current = settings.audio ?? createDefaultAudioRoutingSettings();
+      void handleSaveSettingsPatch({ audio: { ...current, ...patch } });
+    },
+    [handleSaveSettingsPatch, settings],
+  );
+
   if (loading || !settings) {
     return (
       <div className="app-shell" style={{ alignItems: 'center', justifyContent: 'center' }}>
@@ -2250,6 +2576,8 @@ export const App: React.FC = () => {
         hasLiveSlide={!liveState.cleared && liveState.slide !== null}
         ipadServerRunning={ipadStatus.running}
         ipadConnectedClients={ipadStatus.connectedClients}
+        streamServerRunning={streamStatus.running}
+        streamConnectedClients={streamStatus.connectedClients}
         looks={studioState.looks}
         lookSlots={studioState.lookSlots}
         activeLookId={studioState.activeLookId}
@@ -2293,7 +2621,7 @@ export const App: React.FC = () => {
 
         <div className="center-column-with-media">
           <div className="center-workspace">
-            {workspace !== 'messages' && workspace !== 'stage' && (
+            {workspace !== 'messages' && workspace !== 'stage' && workspace !== 'broadcast' && (
               <LibrarySidebar
                 totalSongs={songs.length}
                 searchQuery={searchQuery}
@@ -2322,7 +2650,34 @@ export const App: React.FC = () => {
               />
             )}
 
-            {workspace === 'messages' ? (
+            {workspace === 'broadcast' ? (
+              <BroadcastView
+                settings={settings}
+                liveState={liveState}
+                activeLook={activeLook}
+                activeSpeakerCard={activeSpeakerCard}
+                activeMessages={activeMessages}
+                activeProps={activeProps}
+                stageTimers={studioState.stageTimers}
+                generalTimers={studioState.generalTimers}
+                customVariables={studioState.customVariables}
+                streamStatus={streamStatus}
+                ndiStatus={ndiStatus}
+                nowMs={nowMs}
+                onUpdateLowerThird={handleUpdateLowerThird}
+                onToggleStreamLanguage={handleToggleStreamLanguage}
+                onUpdateSpeakerCards={handleUpdateSpeakerCards}
+                onShowSpeakerCard={handleShowSpeakerCard}
+                onHideSpeakerCard={handleHideSpeakerCard}
+                onSaveStreamServerSettings={handleSaveStreamServerSettings}
+                onStartStreamServer={handleStartStreamServer}
+                onStopStreamServer={handleStopStreamServer}
+                onRefreshStreamToken={handleRefreshStreamToken}
+                onOpenStreamPreview={handleOpenStreamPreview}
+                onRefreshStreamStatus={handleRefreshStreamStatus}
+                onRefreshNdiStatus={handleRefreshNdiStatus}
+              />
+            ) : workspace === 'messages' ? (
               <MessagesView
                 messages={studioState.messages}
                 activeMessages={activeMessages}
@@ -2456,6 +2811,7 @@ export const App: React.FC = () => {
         </div>
 
         <RightOutputRail
+          settings={settings}
           outputs={settings.outputs}
           openOutputIds={openOutputIds}
           previewOutputId={previewOutputId}
@@ -2463,6 +2819,7 @@ export const App: React.FC = () => {
           templates={templates}
           liveState={liveState}
           activeLook={activeLook}
+          activeSpeakerCard={activeSpeakerCard}
           activeMessages={activeMessages}
           activeProps={activeProps}
           stageConfig={studioState.stageConfig}
@@ -2472,6 +2829,9 @@ export const App: React.FC = () => {
           customVariables={studioState.customVariables}
           actions={studioState.actions}
           activeTestPatterns={activeTestPatterns}
+          audioLibrary={audioLibrary}
+          audioSettings={settings.audio ?? createDefaultAudioRoutingSettings()}
+          audioSnapshot={audioSnapshot}
           nowMs={nowMs}
           canPrevSlide={canPrevSlide}
           canNextSlide={canNextSlide}
@@ -2483,6 +2843,7 @@ export const App: React.FC = () => {
           onOpenPreviewWindow={(id) => void handleOpenOutputWindow(id, true)}
           onClearLyrics={handleClearLyrics}
           onClearMedia={handleClearMedia}
+          onClearAudio={handleClearAudio}
           onClearMessages={handleClearMessages}
           onClearProps={handleClearProps}
           onClearEverything={handleClearEverything}
@@ -2506,6 +2867,9 @@ export const App: React.FC = () => {
             })
           }
           onEditAction={(action) => setActionEditorState({ isNew: false, action })}
+          onAudioLibraryChange={setAudioLibrary}
+          onUpdateAudioSettings={handleUpdateAudioSettings}
+          onNotify={showToast}
           onMediaEnded={handleMediaEnded}
         />
       </div>
@@ -2624,6 +2988,7 @@ export const App: React.FC = () => {
           <MediaInspectorModal
             item={target}
             playlists={mediaLibrary.playlists}
+            previewAudioDeviceId={settings.audio?.previewDeviceId}
             onClose={() => setInspectingMediaId(null)}
             onSaveItem={handleUpdateMediaItem}
             onDeleteItem={handleDeleteMediaItem}

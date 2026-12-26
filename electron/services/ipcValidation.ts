@@ -1,3 +1,9 @@
+import path from 'path';
+import {
+  MAX_AUDIO_FILE_BYTES,
+  isAllowedAudioExtension,
+  validateAudioRoutingSettings,
+} from '../../src/shared/audio';
 import { normalizeBibleBookCode, type BibleImportRequest, type BibleLicenceType, type BibleSearchOptions } from '../../src/shared/bible';
 import { normalizeSectionType, sanitizeLangCode, sanitizeSectionId, slugifySongId } from '../../src/shared/chordpro';
 import { DEFAULT_IPAD_PORT } from '../../src/shared/defaults';
@@ -6,6 +12,13 @@ import {
   validateStageStudioState,
   type StageStudioState,
 } from '../../src/shared/looksActions';
+import {
+  validateActiveSpeakerCard,
+  validateLowerThirdConfig,
+  validateSpeakerCards,
+  validateStreamServerSettings,
+  type ActiveSpeakerCardState,
+} from '../../src/shared/lowerThirds';
 import {
   isSafeCdmediaUrl,
   isSafeGradientCss,
@@ -297,7 +310,7 @@ function validateOutputConfig(raw: unknown, idx: number): OutputConfig | null {
 export function validateSettingsPatch(
   current: AppSettings,
   patch: unknown,
-  options?: { allowPinHash?: boolean },
+  options?: { allowPinHash?: boolean; allowStreamToken?: boolean },
 ): AppSettings {
   if (!isRecord(patch)) {
     throw new Error('Settings update must be an object.');
@@ -367,6 +380,20 @@ export function validateSettingsPatch(
   if (typeof patch.mediaCardSize === 'number' && Number.isFinite(patch.mediaCardSize)) {
     next.mediaCardSize = Math.round(asNumber(patch.mediaCardSize, 120, 240, 160));
   }
+  if (patch.lowerThird !== undefined) {
+    next.lowerThird = validateLowerThirdConfig(patch.lowerThird, current.lowerThird);
+  }
+  if (patch.speakerCards !== undefined) {
+    next.speakerCards = validateSpeakerCards(patch.speakerCards);
+  }
+  if (patch.streamServer !== undefined) {
+    next.streamServer = validateStreamServerSettings(patch.streamServer, current.streamServer, {
+      allowToken: options?.allowStreamToken === true,
+    });
+  }
+  if (patch.audio !== undefined) {
+    next.audio = validateAudioRoutingSettings(patch.audio, current.audio);
+  }
   // Only accept a valid scrypt `salt:hash` when loading settings.json; renderer patches strip this explicitly.
   if (options?.allowPinHash && (patch.ipadPinHash === null || isValidStoredPinHash(patch.ipadPinHash))) {
     next.ipadPinHash = patch.ipadPinHash;
@@ -384,8 +411,8 @@ export function validatePort(value: unknown, fallback = DEFAULT_IPAD_PORT): numb
   return num;
 }
 
-export function validateBindHost(value: unknown): string {
-  if (typeof value !== 'string' || !value.trim()) return '0.0.0.0';
+export function validateBindHost(value: unknown, fallback = '0.0.0.0'): string {
+  if (typeof value !== 'string' || !value.trim()) return fallback;
   const host = value.trim();
   if (host === '0.0.0.0' || host === '127.0.0.1') return host;
   // Allow strict IPv4 literals only
@@ -622,4 +649,57 @@ export function validateBibleLookupInput(value: unknown): { ref: string; transla
     throw new Error('Please select at least one Bible translation.');
   }
   return { ref, translationIds };
+}
+
+export function validateAudioBufferImport(payload: unknown): {
+  filename: string;
+  bytes: Uint8Array;
+} {
+  if (!isRecord(payload)) {
+    throw new Error('Audio upload payload must be an object.');
+  }
+  const rawName = asString(payload.filename, 200).trim();
+  if (!rawName || rawName.includes('\0')) {
+    throw new Error('Invalid audio filename.');
+  }
+  const baseName = path.basename(rawName);
+  const ext = path.extname(baseName).toLowerCase();
+  if (!isAllowedAudioExtension(ext)) {
+    throw new Error(`Unsupported audio file type "${ext || 'unknown'}".`);
+  }
+
+  const rawBytes = payload.bytes;
+  let bytes: Uint8Array;
+  if (rawBytes instanceof Uint8Array) {
+    bytes = rawBytes;
+  } else if (rawBytes instanceof ArrayBuffer) {
+    bytes = new Uint8Array(rawBytes);
+  } else {
+    throw new Error('Audio bytes must be a Uint8Array or ArrayBuffer.');
+  }
+
+  if (bytes.byteLength <= 0) {
+    throw new Error('Audio file is empty.');
+  }
+  if (bytes.byteLength > MAX_AUDIO_FILE_BYTES) {
+    throw new Error(
+      `Audio file exceeds the 250 MB safety limit (${Math.round(bytes.byteLength / (1024 * 1024))} MB).`,
+    );
+  }
+
+  return { filename: baseName, bytes };
+}
+
+export function validateAudioTrackIdList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) {
+    throw new Error('Track IDs must be an array.');
+  }
+  return raw
+    .slice(0, 500)
+    .map((item) => validateIdString(item, 'audio track ID'));
+}
+
+export function validateActiveSpeakerCardInput(raw: unknown): ActiveSpeakerCardState | null {
+  if (raw === null || raw === undefined) return null;
+  return validateActiveSpeakerCard(raw);
 }
