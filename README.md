@@ -352,6 +352,11 @@ ChurchDesk includes custom multi-size icons (`build/icon.svg`, `build/icon.png`,
 - **Build macOS Installer (`.dmg` + `.zip` for Apple Silicon & Intel):** `npm run dist:mac` *(run on macOS)*
 - *Note:* Unsigned personal builds work locally, though Windows SmartScreen or macOS Gatekeeper may show an "unverified developer" prompt on first launch unless you add your own signing certificate.
 
+### Direct Incremental Updates via GitHub (`Settings → Updates`)
+- Every push to `main` triggers [`.github/workflows/release.yml`](.github/workflows/release.yml), which verifies `typecheck` + `npm test`, computes a strictly increasing release version (`0.8.<run_number>`), and publishes Windows NSIS + `.blockmap` + `latest.yml` and macOS `.dmg`/`.zip` + `.blockmap` + `latest-mac.yml` directly to **GitHub Releases**.
+- Inside installed builds (`ChurchDesk.exe` / `.dmg`), **`electron-updater`** checks automatically on launch (and on demand via **Check for Updates**), downloads **only changed `.blockmap` binary chunks** (auto-download toggleable inside **Settings → Updates**), and enables the gold **`Restart to Install`** button as soon as the update finishes downloading. Clicking **`Restart to Install`** cleanly restarts ChurchDesk into the new version.
+- When running from source (`npm start`), the **Updates** tab still checks GitHub Releases read-only and clearly labels Dev Mode rather than faking an in-place binary replacement.
+
 ### Optional Local FFmpeg & LibreOffice Bridges
 - **FFmpeg (`.webm` → H.264 `.mp4`):** When FFmpeg is installed locally (read-only detection via `PATH` or standard folders), **Video Studio** offers an **Also transcode to universal H.264 `.mp4`** checkbox and **Media Inspector** shows a **Convert to MP4 (FFmpeg)** button for non-MP4 videos. Uses `execFile` with explicit arguments (never shell interpolation).
 - **LibreOffice + Poppler (`pdftoppm`):** When installed locally, importing `.pptx`, `.odp`, or `.pdf` in **Decks** automatically renders slide pages to PNG images and stores them via `cdmedia://` behind each slide. Without LibreOffice/Poppler, text and notes extraction still works completely offline.

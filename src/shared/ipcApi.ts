@@ -20,6 +20,7 @@ import type {
 } from './presentations';
 import type { RemoteCommand, RemoteLiveSnapshot, RemoteServerStatus } from './remote';
 import type { SlideTemplate } from './templates';
+import type { UpdateState } from './updater';
 import type {
   AppSettings,
   BackupEntry,
@@ -182,6 +183,13 @@ export interface ChurchDeskApi {
   rotateMcpToken(): Promise<OperationResult<{ status: McpServerStatus; token: string }>>;
   revealMcpToken(): Promise<OperationResult<string>>;
 
+  // Incremental GitHub Releases Auto-Updater
+  getUpdateState(): Promise<OperationResult<UpdateState>>;
+  checkForUpdates(): Promise<OperationResult<UpdateState>>;
+  downloadUpdate(): Promise<OperationResult<UpdateState>>;
+  setAutoDownloadUpdates(enabled: boolean): Promise<OperationResult<UpdateState>>;
+  restartToInstallUpdate(): Promise<OperationResult<void>>;
+
   // Events (unsubscribe returned)
   onLiveStateUpdated(callback: (state: LiveState) => void): () => void;
   onSettingsUpdated(callback: (settings: AppSettings) => void): () => void;
@@ -194,5 +202,6 @@ export interface ChurchDeskApi {
   onRemoteCommand(callback: (cmd: RemoteCommand) => void): () => void;
   onMcpStatusChanged(callback: (status: McpServerStatus) => void): () => void;
   onLibraryMutated(callback: (kind: 'songs' | 'playlists' | 'presentations') => void): () => void;
+  onUpdateStateChanged(callback: (state: UpdateState) => void): () => void;
   onMediaEnded(callback: (payload: { itemId: string; revision: number }) => void): () => void;
 }

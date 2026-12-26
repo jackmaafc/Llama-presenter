@@ -25,6 +25,7 @@
     "@fontsource/noto-sans-devanagari": "^5.3.2",
     "@fontsource/noto-sans-malayalam": "^5.3.1",
     "@fontsource/noto-sans-tamil": "^5.3.1",
+    "electron-updater": "^6.8.11",
     "jszip": "^3.10.2",
     "lucide-react": "^1.96.0",
     "pdf-lib": "^1.17.1",

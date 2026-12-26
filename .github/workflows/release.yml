@@ -1,0 +1,124 @@
+name: Release & Incremental App Updates
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: churchdesk-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-and-version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run automated tests
+        run: npm test
+
+      - name: Compute strictly increasing release version
+        id: ver
+        shell: bash
+        run: |
+          BASE_VER=$(node -p "require('./package.json').version")
+          IFS='.' read -r MAJOR MINOR _PATCH <<< "$BASE_VER"
+          NEXT_VER="${MAJOR}.${MINOR}.${{ github.run_number }}"
+          TAG="v${NEXT_VER}"
+          echo "version=${NEXT_VER}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Publishing incremental release ${TAG} (from base ${BASE_VER})"
+
+      - name: Create GitHub Release for this push
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          TAG="${{ steps.ver.outputs.tag }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists"
+          else
+            COMMIT_MSG=$(git log -1 --pretty=%B | head -n 1)
+            gh release create "$TAG" \
+              --title "ChurchDesk ${TAG}" \
+              --notes "Automated incremental update from push \`${GITHUB_SHA::7}\`: ${COMMIT_MSG}" \
+              --latest \
+              --generate-notes
+          fi
+
+  build-windows:
+    needs: verify-and-version
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Apply CI release version (without pushing back to git)
+        run: npm version --no-git-tag-version "${{ needs.verify-and-version.outputs.version }}"
+
+      - name: Generate icons and build app
+        run: npm run build:icons && npm run build
+
+      - name: Package & publish Windows NSIS + .blockmap + latest.yml
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx electron-builder --win --x64 --publish always
+
+  build-macos:
+    needs: verify-and-version
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Apply CI release version (without pushing back to git)
+        run: npm version --no-git-tag-version "${{ needs.verify-and-version.outputs.version }}"
+
+      - name: Generate icons and build app
+        run: npm run build:icons && npm run build
+
+      - name: Package & publish macOS DMG/ZIP + .blockmap + latest-mac.yml
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx electron-builder --mac --arm64 --x64 --publish always

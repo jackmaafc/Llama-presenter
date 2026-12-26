@@ -63,6 +63,7 @@ import { RemoteServer } from './services/remoteServer';
 import { detectExternalTools } from './services/runtimeDetector';
 import { assertSafeFilename, validateExternalHttpsUrl } from './services/security';
 import { StreamServer } from './services/streamServer';
+import { UpdateService } from './services/updateService';
 
 // Register custom cdmedia:// and cdaudio:// protocols as privileged BEFORE app.whenReady()
 protocol.registerSchemesAsPrivileged([
@@ -95,6 +96,7 @@ let ipadServer: IpadServer | null = null;
 let streamServer: StreamServer | null = null;
 let remoteServer: RemoteServer | null = null;
 let mcpServer: McpServer | null = null;
+let updateService: UpdateService | null = null;
 let currentActiveSpeakerCard: ActiveSpeakerCardState | null = null;
 let lastForwardedMediaEndedKey = '';
 /** Tracks absolute file paths explicitly picked by the user via the Bible open dialog. */
@@ -1346,6 +1348,28 @@ function registerIpcHandlers(): void {
       return token;
     }),
   );
+
+  // Incremental GitHub Releases Auto-Updater
+  ipcMain.handle('updater:getState', () => wrapIpc(() => updateService!.getState()));
+
+  ipcMain.handle('updater:check', () => wrapIpc(() => updateService!.checkForUpdates()));
+
+  ipcMain.handle('updater:download', () => wrapIpc(() => updateService!.downloadUpdate()));
+
+  ipcMain.handle('updater:setAutoDownload', (_event, enabled: unknown) =>
+    wrapIpc(() => {
+      const next = enabled === true;
+      const cur = libraryService!.getSettings();
+      libraryService!.saveSettings({ ...cur, autoDownloadUpdates: next });
+      return updateService!.setAutoDownload(next);
+    }),
+  );
+
+  ipcMain.handle('updater:restartAndInstall', () =>
+    wrapIpc(() => {
+      updateService!.quitAndInstall();
+    }),
+  );
 }
 
 const gotLock = app.requestSingleInstanceLock();
@@ -1494,7 +1518,23 @@ if (!gotLock) {
     screen.on('display-metrics-changed', notifyDisplays);
 
     registerIpcHandlers();
+    updateService = new UpdateService({
+      currentVersion: app.isPackaged ? app.getVersion() : APP_VERSION,
+      isPackaged: app.isPackaged,
+      autoDownload: snapshot.settings.autoDownloadUpdates !== false,
+      onStateChanged: (state) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('updater:state-changed', state);
+        }
+      },
+    });
+    updateService.initialize();
     mainWindow = createMainWindow();
+
+    // Silent background update check 6 seconds after launch (zero disruption if offline)
+    setTimeout(() => {
+      void updateService?.checkForUpdates({ silent: true });
+    }, 6000);
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {

@@ -3,6 +3,7 @@ import type { ChurchDeskApi } from '../src/shared/ipcApi';
 import type { McpServerStatus } from '../src/shared/mcp';
 import type { RemoteCommand, RemoteServerStatus } from '../src/shared/remote';
 import type { SlideTemplate } from '../src/shared/templates';
+import type { UpdateState } from '../src/shared/updater';
 import type {
   AppSettings,
   DisplayInfo,
@@ -127,6 +128,13 @@ const api: ChurchDeskApi = {
   rotateMcpToken: () => ipcRenderer.invoke('mcp:rotateToken'),
   revealMcpToken: () => ipcRenderer.invoke('mcp:revealToken'),
 
+  // Incremental GitHub Releases Auto-Updater
+  getUpdateState: () => ipcRenderer.invoke('updater:getState'),
+  checkForUpdates: () => ipcRenderer.invoke('updater:check'),
+  downloadUpdate: () => ipcRenderer.invoke('updater:download'),
+  setAutoDownloadUpdates: (enabled) => ipcRenderer.invoke('updater:setAutoDownload', enabled),
+  restartToInstallUpdate: () => ipcRenderer.invoke('updater:restartAndInstall'),
+
   onLiveStateUpdated: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, state: LiveState) => callback(state);
     ipcRenderer.on('live:state-updated', listener);
@@ -182,6 +190,11 @@ const api: ChurchDeskApi = {
       callback(kind);
     ipcRenderer.on('library:mutated', listener);
     return () => ipcRenderer.removeListener('library:mutated', listener);
+  },
+  onUpdateStateChanged: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, state: UpdateState) => callback(state);
+    ipcRenderer.on('updater:state-changed', listener);
+    return () => ipcRenderer.removeListener('updater:state-changed', listener);
   },
   onMediaEnded: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, payload: { itemId: string; revision: number }) =>

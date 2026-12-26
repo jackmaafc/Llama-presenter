@@ -24,6 +24,13 @@ All notable releases of **ChurchDesk** are documented in this file.
 - Aligned `Resolution` and `Quality` dropdowns horizontally inside `VideoStudioModal`.
 - Cleaned up `mini-preview-badge` placement inside `RightOutputRail` so live lyrics never overlap the badge.
 
+### Added (Auto-Updates via GitHub Releases)
+- **Incremental Auto-Updater (`electron-updater` & `UpdateService`):**
+  - Configured `electron-builder.yml` with GitHub Releases publish target (`jackmaafc/Llama-presenter`) and NSIS `differentialPackage: true` (`.blockmap` chunked incremental downloads).
+  - Added `.github/workflows/release.yml` so every push to `main` runs `typecheck` + `test`, computes `major.minor.<run_number>`, and publishes Windows (`.exe` + `.blockmap` + `latest.yml`) and macOS (`.dmg`/`.zip` + `.blockmap` + `latest-mac.yml`) releases automatically using `GITHUB_TOKEN`.
+  - Added **Settings → Updates** tab (`UpdatesSettingsPanel.tsx`) with version/mode status, **Check for Updates**, **Auto-download incremental updates** toggle, download progress bar, plain-text release notes, and an always-visible **`Restart to Install`** button (disabled until download completes, enabled in ChurchDesk gold accent once ready to relaunch).
+  - Added subtle amber update-ready dot indicator on the TopBar Settings button.
+
 ---
 
 ## [v0.7.0] — Phase 7: Presentations, Importers, Phone Remote, Local MCP Server, Video Studio & Shortcuts

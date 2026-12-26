@@ -31,6 +31,7 @@ interface TopBarProps {
   remoteConnectedClients: number;
   streamServerRunning: boolean;
   streamConnectedClients: number;
+  updateReady?: boolean;
   looks: AudienceLook[];
   lookSlots: LookSlots;
   activeLookId: string;
@@ -60,6 +61,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   remoteConnectedClients,
   streamServerRunning,
   streamConnectedClients,
+  updateReady = false,
   looks,
   lookSlots,
   activeLookId,
@@ -331,9 +333,10 @@ export const TopBar: React.FC<TopBarProps> = ({
           type="button"
           className="btn-secondary topbar-compact-btn"
           onClick={onOpenSettings}
-          title="Settings"
+          title={updateReady ? 'Settings (Update ready to install!)' : 'Settings'}
           aria-label="Settings"
         >
+          {updateReady && <span className="dot amber" />}
           <Settings size={13} />
         </button>
       </div>

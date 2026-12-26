@@ -405,6 +405,9 @@ export function validateSettingsPatch(
   if (typeof patch.onboardingCompleted === 'boolean') {
     next.onboardingCompleted = patch.onboardingCompleted;
   }
+  if (typeof patch.autoDownloadUpdates === 'boolean') {
+    next.autoDownloadUpdates = patch.autoDownloadUpdates;
+  }
   if (patch.mcp !== undefined && isRecord(patch.mcp)) {
     const curMcp = current.mcp ?? { enabled: false, port: DEFAULT_MCP_PORT, token: '' };
     const nextPort =

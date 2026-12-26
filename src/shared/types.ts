@@ -191,6 +191,8 @@ export interface AppSettings {
   shortcuts?: import('./shortcuts').KeyboardShortcutMap;
   /** Phase 8: Whether the new-user welcome walkthrough has been completed or skipped */
   onboardingCompleted?: boolean;
+  /** Whether incremental GitHub updates auto-download in the background */
+  autoDownloadUpdates?: boolean;
 }
 
 export interface IpadInterfaceInfo {

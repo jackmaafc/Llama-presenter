@@ -24,12 +24,14 @@ import type {
 import type { McpServerStatus } from '@shared/mcp';
 import type { KeyboardShortcutMap } from '@shared/shortcuts';
 import { createDefaultShortcutMap } from '@shared/shortcuts';
+import type { UpdateState } from '@shared/updater';
 import { formatBytes, formatDateTime } from '../utils/api';
 import { AgentsSettingsPanel } from './AgentsSettingsPanel';
 import { AudioSettingsPanel } from './AudioSettingsPanel';
 import { ShortcutsSettingsPanel } from './ShortcutsSettingsPanel';
+import { UpdatesSettingsPanel } from './UpdatesSettingsPanel';
 
-export type SettingsTab = 'library' | 'languages' | 'audio' | 'groups' | 'shortcuts' | 'agents' | 'about';
+export type SettingsTab = 'library' | 'languages' | 'audio' | 'groups' | 'shortcuts' | 'agents' | 'updates' | 'about';
 
 interface SettingsModalProps {
   initialTab?: SettingsTab;
@@ -38,7 +40,12 @@ interface SettingsModalProps {
   indexBuiltAt: string | null;
   indexSongCount: number;
   mcpStatus: McpServerStatus;
+  updateState: UpdateState;
   onMcpStatusChange: (status: McpServerStatus) => void;
+  onCheckForUpdates: () => Promise<void>;
+  onDownloadUpdate: () => Promise<void>;
+  onToggleAutoDownloadUpdates: (enabled: boolean) => Promise<void>;
+  onRestartToInstallUpdate: () => Promise<void>;
   onStartWelcomeTour?: () => void;
   onClose: () => void;
   onOpenFolder: () => void;
@@ -58,7 +65,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   indexBuiltAt,
   indexSongCount,
   mcpStatus,
+  updateState,
   onMcpStatusChange,
+  onCheckForUpdates,
+  onDownloadUpdate,
+  onToggleAutoDownloadUpdates,
+  onRestartToInstallUpdate,
   onStartWelcomeTour,
   onClose,
   onOpenFolder,
@@ -180,6 +192,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             onClick={() => setTab('agents')}
           >
             Agents (MCP)
+          </button>
+          <button
+            type="button"
+            className={`nav-pill ${tab === 'updates' ? 'active' : ''}`}
+            onClick={() => setTab('updates')}
+          >
+            {updateState.canRestartToInstall && <span className="dot amber" />}
+            Updates
           </button>
           <button
             type="button"
@@ -503,6 +523,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {tab === 'agents' && (
             <AgentsSettingsPanel status={mcpStatus} onStatusChange={onMcpStatusChange} />
+          )}
+
+          {tab === 'updates' && (
+            <UpdatesSettingsPanel
+              updateState={updateState}
+              onCheckForUpdates={onCheckForUpdates}
+              onDownloadUpdate={onDownloadUpdate}
+              onToggleAutoDownload={onToggleAutoDownloadUpdates}
+              onRestartToInstall={onRestartToInstallUpdate}
+            />
           )}
 
           {tab === 'about' && (

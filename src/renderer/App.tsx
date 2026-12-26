@@ -86,6 +86,8 @@ import {
   type RemoteServerStatus,
 } from '@shared/remote';
 import { createDefaultShortcutMap, matchesShortcut } from '@shared/shortcuts';
+import { createInitialUpdateState, type UpdateState } from '@shared/updater';
+import { APP_VERSION } from '@shared/defaults';
 import type {
   AppSettings,
   BackupEntry,
@@ -316,6 +318,9 @@ export const App: React.FC = () => {
   const [videoStudioOpen, setVideoStudioOpen] = useState(false);
   const [proPresenterOpen, setProPresenterOpen] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [updateState, setUpdateState] = useState<UpdateState>(() =>
+    createInitialUpdateState(APP_VERSION, false),
+  );
 
   // Modals
   const [songEditorState, setSongEditorState] = useState<{
@@ -2726,18 +2731,26 @@ export const App: React.FC = () => {
     void getApi().getRemoteStatus().then((r) => r.ok && r.data && setRemoteStatus(r.data));
     void getApi().getMcpStatus().then((r) => r.ok && r.data && setMcpStatus(r.data));
     void getApi().getExternalToolsStatus().then((r) => r.ok && r.data && setExternalTools(r.data));
+    void getApi().getUpdateState().then((r) => r.ok && r.data && setUpdateState(r.data));
 
     const unsubRemote = getApi().onRemoteStatusChanged((s) => setRemoteStatus(s));
     const unsubMcp = getApi().onMcpStatusChanged((s) => setMcpStatus(s));
+    const unsubUpdate = getApi().onUpdateStateChanged((s) => {
+      setUpdateState(s);
+      if (s.canRestartToInstall) {
+        showToast(`Update v${s.availableVersion} ready — open Settings → Updates to restart.`, 'success');
+      }
+    });
     const unsubMut = getApi().onLibraryMutated(() => {
       void getApi().getSnapshot().then((r) => r.ok && r.data && applySnapshot(r.data));
     });
     return () => {
       unsubRemote();
       unsubMcp();
+      unsubUpdate();
       unsubMut();
     };
-  }, [applySnapshot]);
+  }, [applySnapshot, showToast]);
 
   // Execute Phone Remote control commands
   useEffect(() => {
@@ -3041,6 +3054,7 @@ export const App: React.FC = () => {
         remoteConnectedClients={remoteStatus.connectedClients}
         streamServerRunning={streamStatus.running}
         streamConnectedClients={streamStatus.connectedClients}
+        updateReady={updateState.canRestartToInstall}
         looks={studioState.looks}
         lookSlots={studioState.lookSlots}
         activeLookId={studioState.activeLookId}
@@ -3060,7 +3074,9 @@ export const App: React.FC = () => {
         }}
         onOpenRemote={() => setRemoteModalOpen(true)}
         onOpenDisplay={() => setDisplayModalState({ open: true })}
-        onOpenSettings={() => setSettingsModalState({ open: true, tab: 'library' })}
+        onOpenSettings={() =>
+          setSettingsModalState({ open: true, tab: updateState.canRestartToInstall ? 'updates' : 'library' })
+        }
       />
 
       <div className="console-body">
@@ -3411,7 +3427,24 @@ export const App: React.FC = () => {
           indexBuiltAt={indexBuiltAt}
           indexSongCount={indexSongCount}
           mcpStatus={mcpStatus}
+          updateState={updateState}
           onMcpStatusChange={setMcpStatus}
+          onCheckForUpdates={async () => {
+            const res = await getApi().checkForUpdates();
+            if (res.ok && res.data) setUpdateState(res.data);
+          }}
+          onDownloadUpdate={async () => {
+            const res = await getApi().downloadUpdate();
+            if (res.ok && res.data) setUpdateState(res.data);
+          }}
+          onToggleAutoDownloadUpdates={async (enabled) => {
+            const res = await getApi().setAutoDownloadUpdates(enabled);
+            if (res.ok && res.data) setUpdateState(res.data);
+          }}
+          onRestartToInstallUpdate={async () => {
+            const res = await getApi().restartToInstallUpdate();
+            if (!res.ok) showToast(res.error || 'Could not restart to install update.', 'error');
+          }}
           onStartWelcomeTour={() => setOnboardingOpen(true)}
           onClose={() => setSettingsModalState({ open: false, tab: 'library' })}
           onOpenFolder={() => void handleOpenFolder()}

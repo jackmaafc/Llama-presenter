@@ -21,9 +21,6 @@ win:
     - target: nsis
       arch:
         - x64
-    - target: portable
-      arch:
-        - x64
   icon: build/icon.ico
   artifactName: "${productName}-${version}-${os}-${arch}.${ext}"
 
@@ -33,6 +30,7 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
+  differentialPackage: true
   shortcutName: ChurchDesk
 
 mac:
@@ -60,4 +58,8 @@ linux:
   category: Utility
   artifactName: "${productName}-${version}-${os}-${arch}.${ext}"
 
-publish: null
+publish:
+  - provider: github
+    owner: jackmaafc
+    repo: Llama-presenter
+    releaseType: release
